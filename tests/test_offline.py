@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 import naklady
+import modely
 import prepis
 from conftest import make_image
 
@@ -26,11 +27,11 @@ def fake_api(monkeypatch):
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    monkeypatch.setattr(prepis, "transcribe_with_gemini", fake_gemini)
-    monkeypatch.setattr(prepis, "review_with_claude", fake_claude)
+    monkeypatch.setattr(modely, "transcribe_with_gemini", fake_gemini)
+    monkeypatch.setattr(modely, "review_with_claude", fake_claude)
     # Falešné klienty si zapamatují, s jakým nastavením je skript vytvořil.
-    monkeypatch.setattr(prepis.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
-    monkeypatch.setattr(prepis.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
+    monkeypatch.setattr(modely.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
+    monkeypatch.setattr(modely.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
     return calls
 
 
@@ -125,9 +126,9 @@ def test_auto_language_header(fake_api, folders):
 
 def test_large_photo_is_shrunk_for_claude(tmp_path):
     photo = make_image(tmp_path / "velka.jpg", size=(6000, 8000))
-    data = base64.b64decode(prepis.image_for_claude(photo))
+    data = base64.b64decode(modely.image_for_claude(photo))
     width, height = Image.open(io.BytesIO(data)).size
-    assert max(width, height) <= prepis.CLAUDE_MAX_EDGE_PX
+    assert max(width, height) <= modely.CLAUDE_MAX_EDGE_PX
     assert len(data) < 5 * 1024 * 1024
 
 
@@ -174,8 +175,8 @@ def test_gemini_really_retries_on_503():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         # Stejné nastavení jako ve skriptu, jen s kratším čekáním, ať test netrvá dlouho.
-        fast_retry = prepis.GEMINI_RETRY.model_copy(update={"initial_delay": 0.05, "max_delay": 0.2})
-        client = prepis.genai.Client(api_key="test", http_options=types.HttpOptions(
+        fast_retry = modely.GEMINI_RETRY.model_copy(update={"initial_delay": 0.05, "max_delay": 0.2})
+        client = modely.genai.Client(api_key="test", http_options=types.HttpOptions(
             base_url=f"http://127.0.0.1:{server.server_port}", retry_options=fast_retry))
         response = client.models.generate_content(model="test-model", contents="test")
     finally:
