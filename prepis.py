@@ -98,7 +98,7 @@ def main(argv: list = None) -> int:
     failures = 0
     pages = []  # spotřeba každé zpracované strany, pro souhrn na konci
 
-    for image_path in images:
+    for index, image_path in enumerate(images):
         output_path = args.vystup / f"{image_path.stem}.md"
         record_path = args.vystup / f"{image_path.stem}.json"
         # Hotová je strana se záznamem JSON; samotné .md (starý formát) znamená zpracovat znovu.
@@ -115,6 +115,11 @@ def main(argv: list = None) -> int:
                                                              language, args.kontext)
             print(f"… {image_path.name}: osoby, místa, data (text)")
             entities, entity_usage = modely.extract_entities(claude_client, analysis)
+        except modely.QuotaExhausted as error:
+            # Další fotky by narazily na stejný limit; hotové se při příštím spuštění přeskočí.
+            failures += 1
+            print(f"✗ {error}\n  Dávka zastavena, zbývá projít {len(images) - index} fotek.")
+            break
         except Exception as error:
             failures += 1
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")

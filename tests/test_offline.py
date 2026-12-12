@@ -9,33 +9,7 @@ from PIL import Image
 import naklady
 import modely
 import prepis
-from conftest import make_image, sample_analysis, sample_entities
-
-
-@pytest.fixture
-def fake_api(monkeypatch):
-    """Nahradí obě API falešnými funkcemi a zaznamená, které fotky dostaly."""
-    calls = []
-
-    def fake_gemini(client, image_path, language, context):
-        calls.append(image_path.name)
-        if "vadna" in image_path.name:
-            raise RuntimeError("simulovaná chyba API")
-        return "SUROVÝ PŘEPIS", naklady.Usage("gemini-3.8-flash", 1000, 2000)
-
-    def fake_claude(client, image_path, transcription, language, context):
-        return sample_analysis(), naklady.Usage("claude-opus-5-5", 5000, 3000)
-
-    monkeypatch.setenv("GEMINI_API_KEY", "test")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    monkeypatch.setattr(modely, "transcribe_with_gemini", fake_gemini)
-    monkeypatch.setattr(modely, "review_with_claude", fake_claude)
-    monkeypatch.setattr(modely, "extract_entities",
-                        lambda client, analysis: (sample_entities(), naklady.Usage("claude-haiku-5-5", 800, 400)))
-    # Falešné klienty si zapamatují, s jakým nastavením je skript vytvořil.
-    monkeypatch.setattr(modely.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
-    monkeypatch.setattr(modely.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
-    return calls
+from conftest import make_image
 
 
 def photo_calls(calls):

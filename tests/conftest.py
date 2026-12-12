@@ -8,7 +8,9 @@ from PIL import Image
 PROJECT_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
-import prepis  # noqa: E402  (import až po úpravě cesty)
+import modely  # noqa: E402  (importy až po úpravě cesty)
+import naklady  # noqa: E402
+import prepis  # noqa: E402
 
 
 def snapshot(folder: Path) -> dict:
@@ -81,3 +83,31 @@ def sample_entities(**changes):
     }
     data.update(changes)
     return struktura.TextEntities.model_validate(data)
+
+
+@pytest.fixture
+def fake_api(monkeypatch):
+    """Nahradí obě API falešnými funkcemi a zaznamená, které fotky dostaly."""
+    calls = []
+
+    def fake_gemini(client, image_path, language, context):
+        calls.append(image_path.name)
+        if "vadna" in image_path.name:
+            raise RuntimeError("simulovaná chyba API")
+        if "limit" in image_path.name:
+            raise modely.QuotaExhausted("Vyčerpaný limit Gemini. Zkuste to znovu za 15 h 37 min.")
+        return "SUROVÝ PŘEPIS", naklady.Usage("gemini-3.8-flash", 1000, 2000)
+
+    def fake_claude(client, image_path, transcription, language, context):
+        return sample_analysis(), naklady.Usage("claude-opus-5-5", 5000, 3000)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(modely, "transcribe_with_gemini", fake_gemini)
+    monkeypatch.setattr(modely, "review_with_claude", fake_claude)
+    monkeypatch.setattr(modely, "extract_entities",
+                        lambda client, analysis: (sample_entities(), naklady.Usage("claude-haiku-5-5", 800, 400)))
+    # Falešné klienty si zapamatují, s jakým nastavením je skript vytvořil.
+    monkeypatch.setattr(modely.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
+    monkeypatch.setattr(modely.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
+    return calls

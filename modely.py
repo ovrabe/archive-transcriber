@@ -10,7 +10,7 @@ from pathlib import Path
 
 import anthropic
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from PIL import Image
 
 import naklady
@@ -30,6 +30,25 @@ CLAUDE_MAX_RETRIES = 4
 # Claude API přijme obrázek do ~5 MB; fotky z mobilu bývají větší. Gemini dostává originál,
 # protože právě on čte rukopis a potřebuje co nejvíc detailu.
 CLAUDE_MAX_EDGE_PX = 2000
+
+
+class QuotaExhausted(Exception):
+    """Vyčerpaný limit Gemini (429). Další fotky by selhaly taky, proto se dávka zastaví."""
+
+
+def _quota_message(error: errors.ClientError) -> str:
+    message = "Vyčerpaný limit Gemini."
+    # Google v odpovědi posílá, za jak dlouho zkusit znovu, např. "56265s".
+    body = error.details if isinstance(error.details, dict) else {}
+    for item in body.get("error", {}).get("details", []):
+        delay = str(item.get("retryDelay", "")).rstrip("s")
+        if delay.isdigit():
+            hours, minutes = divmod(int(delay) // 60, 60)
+            message += f" Zkuste to znovu za {hours} h {minutes} min"
+            break
+    else:
+        message += " Zkuste to znovu později"
+    return message + ", nebo v Google AI Studio zapněte placenou úroveň."
 
 
 def gemini_model() -> str:
@@ -67,10 +86,8 @@ def load_prompt(name: str, **values: str) -> str:
     return text
 
 
-def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> tuple:
-    prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
-    model = gemini_model()
-    response = client.models.generate_content(
+def _generate(client: genai.Client, model: str, image_path: Path, prompt: str):
+    return client.models.generate_content(
         model=model,
         contents=[
             types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()]),
@@ -79,6 +96,17 @@ def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str
         # Vysoké rozlišení obrázku: u drobného rukopisu dělá velký rozdíl.
         config=types.GenerateContentConfig(media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH),
     )
+
+
+def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> tuple:
+    prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
+    model = gemini_model()
+    try:
+        response = _generate(client, model, image_path, prompt)
+    except errors.ClientError as error:
+        if error.code == 429:
+            raise QuotaExhausted(_quota_message(error)) from error
+        raise
     if not response.text:
         raise RuntimeError("Gemini vrátil prázdnou odpověď (možná zablokovaný obsah nebo nečitelná fotka).")
     meta = response.usage_metadata

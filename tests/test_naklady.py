@@ -6,7 +6,7 @@ import pytest
 import naklady
 import prepis
 from conftest import make_image
-from test_offline import fake_api, run  # noqa: F401  (fixture se používá přes parametr)
+from test_offline import run
 
 
 def test_cost_from_price_list():
