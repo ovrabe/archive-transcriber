@@ -1,0 +1,177 @@
+"""Přepis a překlad fotek archivních listin.
+
+Gemini fotku přepíše, Claude přepis zkontroluje proti fotce, rozepíše zkratky a přeloží.
+Spuštění:  python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
+"""
+import argparse
+import base64
+import io
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+import anthropic
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from PIL import Image
+
+PROJECT_DIR = Path(__file__).parent
+INBOX_DIR = PROJECT_DIR / "inbox"
+OUTPUT_DIR = PROJECT_DIR / "hotovo"
+PROMPTS_DIR = PROJECT_DIR / "prompts"
+
+MIME_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+
+# Popis jazyka jde přímo do promptu, proto je konkrétní (písmo, období).
+LANGUAGES = {
+    "es": "španělština, 17. století (písmo procesal nebo humanistická kurzíva)",
+    "de": "němčina, 17. století, novogotický kurent (latinské výrazy bývají psané humanistickým písmem)",
+}
+
+# Claude API přijme obrázek do ~5 MB; fotky z mobilu bývají větší. Gemini dostává originál,
+# protože právě on čte rukopis a potřebuje co nejvíc detailu.
+CLAUDE_MAX_EDGE_PX = 2000
+
+
+def load_prompt(name: str, **values: str) -> str:
+    # Záměrně replace místo str.format: prompty můžou obsahovat složené závorky.
+    text = (PROMPTS_DIR / name).read_text(encoding="utf-8")
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> str:
+    prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
+    response = client.models.generate_content(
+        model=os.environ.get("GEMINI_MODEL", "gemini-4-carbon"),
+        contents=[
+            types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()]),
+            prompt,
+        ],
+        # Vysoké rozlišení obrázku: u drobného rukopisu dělá velký rozdíl.
+        config=types.GenerateContentConfig(media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH),
+    )
+    if not response.text:
+        raise RuntimeError("Gemini vrátil prázdnou odpověď (možná zablokovaný obsah nebo nečitelná fotka).")
+    return response.text.strip()
+
+
+def image_for_claude(image_path: Path) -> str:
+    """Zmenší fotku a vrátí ji jako base64 JPEG."""
+    with Image.open(image_path) as image:
+        image = image.convert("RGB")
+        image.thumbnail((CLAUDE_MAX_EDGE_PX, CLAUDE_MAX_EDGE_PX))
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=90)
+    return base64.standard_b64encode(buffer.getvalue()).decode("ascii")
+
+
+def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,
+                       language: str, context: str) -> str:
+    response = client.beta.messages.create(
+        model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
+        max_tokens=16000,
+        output_config={"effort": "high"},
+        # Když Claude požadavek odmítne, API ho samo zopakuje na záložním modelu.
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        system=load_prompt("kontrola_preklad.md"),
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": image_for_claude(image_path)}},
+                {"type": "text", "text": f"Jazyk a písmo: {language}\nKontext: {context or 'neuveden'}\n\n"
+                                         f"Strojový přepis od Gemini:\n<prepis>\n{transcription}\n</prepis>"},
+            ],
+        }],
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Claude požadavek odmítl.")
+    text = "".join(block.text for block in response.content if block.type == "text").strip()
+    if response.stop_reason == "max_tokens":
+        text += "\n\n> **Pozor:** odpověď byla useknutá (došel limit délky)."
+    return text
+
+
+def build_markdown(image_path: Path, language: str, context: str, transcription: str, review: str) -> str:
+    return (
+        f"# {image_path.name}\n\n"
+        f"- **Jazyk:** {language}\n"
+        f"- **Kontext:** {context or 'neuveden'}\n"
+        f"- **Modely:** {os.environ.get('GEMINI_MODEL', 'gemini-4-carbon')} (přepis), "
+        f"{os.environ.get('CLAUDE_MODEL', 'claude-opus-5-5')} (kontrola, překlad)\n"
+        f"- **Zpracováno:** {date.today().isoformat()}\n\n"
+        f"## Surový přepis (Gemini)\n\n{transcription}\n\n"
+        f"{review}\n"
+    )
+
+
+def find_images(only_file: str) -> list:
+    if only_file:
+        candidates = [INBOX_DIR / only_file]
+    else:
+        candidates = sorted(path for path in INBOX_DIR.iterdir() if path.is_file() and not path.name.startswith("."))
+    images = []
+    for path in candidates:
+        if not path.exists():
+            print(f"✗ {path.name}: soubor v inbox/ neexistuje")
+        elif path.suffix.lower() not in MIME_TYPES:
+            print(f"– {path.name}: přeskakuji, nepodporovaný formát (podporuji {', '.join(MIME_TYPES)})")
+        else:
+            images.append(path)
+    return images
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Přepis a překlad fotek archivních listin z inbox/.")
+    parser.add_argument("--jazyk", required=True, choices=LANGUAGES, help="es = španělština, de = němčina (kurent)")
+    parser.add_argument("--kontext", default="", help='např. "Sevilla, 1643, notářský zápis, zmiňuje rod Mendoza"')
+    parser.add_argument("--soubor", default="", help="zpracovat jen jeden soubor z inbox/")
+    parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už výstup mají")
+    args = parser.parse_args()
+
+    load_dotenv(PROJECT_DIR / ".env")
+    missing = [key for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY") if not os.environ.get(key)]
+    if missing:
+        print(f"Chybí klíče v .env: {', '.join(missing)}. Zkopíruj .env.example jako .env a doplň je.")
+        return 1
+
+    images = find_images(args.soubor)
+    if not images:
+        print("V inbox/ není nic ke zpracování.")
+        return 0
+
+    language = LANGUAGES[args.jazyk]
+    gemini_client = genai.Client()
+    claude_client = anthropic.Anthropic()
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    failures = 0
+
+    for image_path in images:
+        output_path = OUTPUT_DIR / f"{image_path.stem}.md"
+        if output_path.exists() and not args.znovu:
+            print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
+            continue
+        print(f"… {image_path.name}: přepis (Gemini)")
+        # Jedna vadná fotka nesmí shodit celou dávku – chybu vypíšeme a jedeme dál.
+        try:
+            transcription = transcribe_with_gemini(gemini_client, image_path, language, args.kontext)
+            print(f"… {image_path.name}: kontrola a překlad (Claude)")
+            review = review_with_claude(claude_client, image_path, transcription, language, args.kontext)
+        except Exception as error:
+            failures += 1
+            print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
+            continue
+        output_path.write_text(build_markdown(image_path, language, args.kontext, transcription, review),
+                               encoding="utf-8")
+        print(f"✓ {image_path.name} → hotovo/{output_path.name}")
+
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

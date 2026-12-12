@@ -1,0 +1,15 @@
+# Klíče: .env i případné varianty (.env.local apod.); šablona bez klíčů smí do gitu
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.DS_Store
+
+# Fotky, výsledky i ruční přepisy jsou obsah archivních listin – do gitu jen struktura složek
+inbox/*
+hotovo/*
+ground_truth/*
+!inbox/.gitkeep
+!hotovo/.gitkeep
+!ground_truth/.gitkeep
