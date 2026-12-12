@@ -5,7 +5,9 @@ Markdown je jen pohled na data. Zdrojem je JSON, takže se .md dá kdykoli vygen
 
 
 def _uncertain(item: dict) -> str:
-    return " [?]" if item.get("uncertain") else ""
+    # Značku [?] přidáme jen tam, kde ji zápis nemá už sám.
+    written = item.get("name_as_written", item.get("as_written", ""))
+    return " [?]" if item.get("uncertain") and "[?]" not in written else ""
 
 
 def _date(date: dict) -> str:

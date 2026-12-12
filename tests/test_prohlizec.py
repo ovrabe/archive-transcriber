@@ -1,0 +1,70 @@
+"""Prohlížeč hotovo/prohlizec.html – generování stránky, bez API.
+
+Chování v prohlížeči (hledání bez diakritiky, otáčení fotky, skok z citace do přepisu)
+se ručně ověřilo v prohlížeči; tady se hlídá, že stránka vznikne správně a nic ji nerozbije.
+"""
+import json
+
+import prohlizec
+from conftest import make_image, sample_analysis, sample_entities
+
+
+def write_record(folder, image, **analysis_changes):
+    record = {"image": image, "processed": "2026-12-12", "gemini_model": "g", "claude_model": "c",
+              "entity_model": "h", "prompt_version": "abc", "language_hint": "auto", "context": "",
+              "gemini_transcription": "SUROVÝ", "usage": [],
+              "analysis": sample_analysis(**analysis_changes).model_dump(), "entities": sample_entities().model_dump()}
+    (folder / f"{image.rsplit('.', 1)[0]}.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+
+
+def embedded_records(page: str) -> list:
+    data = page.split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0]
+    return json.loads(data)
+
+
+def test_empty_output_folder_gives_empty_page(folders):
+    inbox, output = folders
+    output.mkdir()
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert embedded_records((output / "prohlizec.html").read_text(encoding="utf-8")) == []
+
+
+def test_missing_output_folder(folders, capsys):
+    inbox, output = folders
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)]) == 1
+    assert "nejdřív spusť prepis.py" in capsys.readouterr().out
+
+
+def test_photo_links_and_missing_photo(folders, capsys):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox / "Kopie souboru 1.jpg")
+    write_record(output, "Kopie souboru 1.jpg")
+    write_record(output, "chybi.jpg")
+    prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
+    records = {r["image"]: r for r in embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))}
+    assert records["Kopie souboru 1.jpg"]["photo_url"] == "../inbox/Kopie%20souboru%201.jpg"
+    assert records["chybi.jpg"]["photo_url"] == ""
+    assert "u 1 chybí fotka" in capsys.readouterr().out
+
+
+def test_text_cannot_break_the_page(folders):
+    inbox, output = folders
+    output.mkdir()
+    nasty = 'konec </script><script>alert("x")</script> <!-- a "uvozovky" & <b>'
+    write_record(output, "zla.jpg", corrected_transcription=nasty)
+    prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
+    page = (output / "prohlizec.html").read_text(encoding="utf-8")
+    assert embedded_records(page)[0]["analysis"]["corrected_transcription"] == nasty
+    assert page.count("</script>") == 2, "data nesmí ukončit blok skriptu"
+
+
+def test_other_json_files_are_skipped(folders, capsys):
+    inbox, output = folders
+    output.mkdir()
+    (output / "cizi.json").write_text('{"neco": 1}', encoding="utf-8")
+    (output / "rozbity.json").write_text("{nedokončený", encoding="utf-8")
+    write_record(output, "dobra.jpg")
+    prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
+    assert [r["image"] for r in embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))] == ["dobra.jpg"]
+    assert capsys.readouterr().out.count("není záznam strany") == 2

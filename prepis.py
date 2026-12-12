@@ -31,12 +31,12 @@ LANGUAGES = {
 
 
 def build_record(image_path: Path, language_hint: str, context: str, transcription: str, analysis,
-                 entities, usages: list) -> dict:
+                 entities, usages: list, gemini_model: str = "") -> dict:
     """Vše o jedné straně v jednom záznamu. Ukládá se jako JSON a z něj vzniká .md i databáze."""
     return {
         "image": image_path.name,
         "processed": date.today().isoformat(),
-        "gemini_model": modely.gemini_model(),
+        "gemini_model": gemini_model or modely.gemini_model(),
         "claude_model": modely.claude_model(),
         "entity_model": modely.entity_model(),
         "prompt_version": modely.prompt_version(),
@@ -48,6 +48,27 @@ def build_record(image_path: Path, language_hint: str, context: str, transcripti
         "analysis": analysis.model_dump(),
         "entities": entities.model_dump(),
     }
+
+
+def stored_transcription(output_dir: Path, stem: str) -> tuple:
+    """Přepis od Gemini z dřívějšího výsledku (.json, nebo .md starého formátu) a model, který ho udělal.
+
+    Slouží k zopakování Claudovy části bez placení Gemini – při ladění promptu nebo převodu starých výsledků.
+    """
+    record_path = output_dir / f"{stem}.json"
+    if record_path.exists():
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        return record["gemini_transcription"], record["gemini_model"]
+    markdown_path = output_dir / f"{stem}.md"
+    if markdown_path.exists():
+        text = markdown_path.read_text(encoding="utf-8")
+        if "## Surový přepis (Gemini)\n" in text:
+            section = text.split("## Surový přepis (Gemini)\n", 1)[1].split("\n## ", 1)[0]
+            # Ve starém formátu Claude někdy připsal upozornění jako citaci (> …); to k přepisu nepatří.
+            lines = [line for line in section.strip().splitlines() if not line.startswith(">")]
+            model = text.split("**Modely:** ", 1)[1].split(" ", 1)[0] if "**Modely:** " in text else "neznámý"
+            return "\n".join(lines).strip(), model
+    return None, None
 
 
 def find_images(inbox_dir: Path, only_file: str) -> list:
@@ -73,6 +94,8 @@ def main(argv: list = None) -> int:
     parser.add_argument("--kontext", default="", help='např. "Sevilla, 1643, notářský zápis, zmiňuje rod Mendoza"')
     parser.add_argument("--soubor", default="", help="zpracovat jen jeden soubor z inbox/")
     parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už výstup mají")
+    parser.add_argument("--jen-claude", action="store_true",
+                        help="nevolat Gemini, použít jeho přepis z dřívějšího výsledku (fotky bez něj přeskočí)")
     # Jiné složky slouží hlavně testům, aby nikdy nesáhly na skutečné inbox/ a hotovo/.
     parser.add_argument("--inbox", type=Path, default=INBOX_DIR, help="složka s fotkami (výchozí inbox/)")
     parser.add_argument("--vystup", type=Path, default=OUTPUT_DIR, help="složka pro výsledky (výchozí hotovo/)")
@@ -105,11 +128,19 @@ def main(argv: list = None) -> int:
         if record_path.exists() and not args.znovu:
             print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
             continue
-        print(f"… {image_path.name}: přepis (Gemini)")
+        stored_model = ""
+        if args.jen_claude:
+            transcription, stored_model = stored_transcription(args.vystup, image_path.stem)
+            if transcription is None:
+                print(f"– {image_path.name}: nemá uložený přepis od Gemini, přeskakuji")
+                continue
+        else:
+            print(f"… {image_path.name}: přepis (Gemini)")
         # Jedna vadná fotka nesmí shodit celou dávku – chybu vypíšeme a jedeme dál.
         try:
-            transcription, gemini_usage = modely.transcribe_with_gemini(gemini_client, image_path, language,
-                                                                        args.kontext)
+            if not args.jen_claude:
+                transcription, gemini_usage = modely.transcribe_with_gemini(gemini_client, image_path, language,
+                                                                            args.kontext)
             print(f"… {image_path.name}: kontrola a překlad (Claude)")
             analysis, claude_usage = modely.review_with_claude(claude_client, image_path, transcription,
                                                              language, args.kontext)
@@ -124,9 +155,10 @@ def main(argv: list = None) -> int:
             failures += 1
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
-        usages = [gemini_usage, claude_usage, entity_usage]
+        # Uložený přepis od Gemini už byl zaplacený dřív, do ceny této strany se nepočítá.
+        usages = [claude_usage, entity_usage] if args.jen_claude else [gemini_usage, claude_usage, entity_usage]
         record = build_record(image_path, args.jazyk, args.kontext, transcription, analysis, entities,
-                              usages)
+                              usages, stored_model)
         record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         output_path.write_text(export_md.render(record), encoding="utf-8")
         naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)

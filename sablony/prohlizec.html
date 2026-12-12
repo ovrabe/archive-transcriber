@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archivní listiny</title>
+<style>
+  :root { --paper: #faf7f1; --card: #ffffff; --ink: #2b2620; --muted: #7a7066; --line: #e6dfd3;
+          --accent: #8a5a2b; --accent-bg: #f3e8da; --warn: #9a6a00; --warn-bg: #fbf1d9; --ok: #3d6b35; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  header h1 { font: 500 19px/1 Georgia, serif; margin: 0 12px 0 0; }
+  header .count { color: var(--muted); font-size: 13px; margin-right: auto; }
+  input, select, button { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); padding: 6px 9px; }
+  input[type=search] { width: 240px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 59px); }
+  #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--card); }
+  .item { padding: 11px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:hover { background: #fcfaf6; } .item.active { background: var(--accent-bg); }
+  .item .date { font-weight: 500; } .item .type { color: var(--muted); font-size: 13px; }
+  .badges { margin-top: 4px; display: flex; gap: 5px; flex-wrap: wrap; }
+  .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #f0ece4; color: var(--muted); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  #detail { overflow-y: auto; padding: 20px 24px 60px; }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+  h2 { font: 500 22px/1.3 Georgia, serif; margin: 0 0 4px; } h3 { font-size: 15px; margin: 26px 0 8px; }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+  .viewer { position: relative; height: 560px; background: #2a2622; border-radius: 8px; overflow: hidden; cursor: grab; }
+  .viewer img { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; transform-origin: center; user-select: none; -webkit-user-drag: none; }
+  .viewer .tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; z-index: 1; }
+  .viewer .tools button { background: rgba(255,255,255,.9); padding: 3px 9px; }
+  .viewer .nophoto { color: #b8ae9f; padding: 40px; text-align: center; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 11px; color: var(--muted); }
+  .tabs button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 500; }
+  .text { white-space: pre-wrap; font: 16px/1.65 Georgia, serif; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; height: 520px; overflow-y: auto; }
+  mark { background: var(--warn-bg); color: var(--warn); border-radius: 3px; padding: 0 2px; }
+  mark.found { background: #ffe08a; color: var(--ink); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+  .fact .k { color: var(--muted); font-size: 12px; } .fact.warn { border-color: #e9cf8f; background: var(--warn-bg); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+  td.quote { font-family: Georgia, serif; color: var(--accent); cursor: pointer; } td.quote:hover { text-decoration: underline; }
+  .none { color: var(--muted); font-size: 14px; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; height: auto; } #list { max-height: 300px; } .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Archivní listiny</h1><span class="count" id="count"></span>
+  <input type="search" id="q" placeholder="Hledat jméno, místo, slovo…">
+  <select id="f-lang"></select><select id="f-type"></select><select id="f-year"></select>
+  <select id="f-flag">
+    <option value="">Vše</option><option value="disputed">Se spornými místy</option>
+    <option value="photo">Fotku je třeba dofotit</option>
+  </select>
+</header>
+<main><nav id="list"></nav><section id="detail"><div class="empty">Vyberte stranu vlevo.</div></section></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const records = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+// Hledání bez ohledu na diakritiku a velikost písmen: "zeelandre" najde i "Zeelandre", "cerveny" i "červený".
+const fold = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const year = (r) => (r.entities.document_date.normalized || "").slice(0, 4);
+const needsPhoto = (r) => r.analysis.photo_quality.readability !== "dobrá" || r.analysis.photo_quality.issues.includes("uříznutý text");
+const title = (r) => r.entities.document_date.as_written ? `${r.entities.document_date.as_written}` : "bez data";
+const author = (r) => (r.entities.persons.find((p) => p.role === "pisatel") || {}).name_as_written || "";
+records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
+
+function fillSelect(id, label, values) {
+  const select = $(id);
+  select.append(new Option(label, ""));
+  [...new Set(values.filter(Boolean))].sort().forEach((v) => select.append(new Option(v, v)));
+  select.onchange = renderList;
+}
+fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language));
+fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type));
+fillSelect("f-year", "Rok: vše", records.map(year));
+$("f-flag").onchange = renderList;
+$("q").oninput = renderList;
+
+let current = null;
+function visible() {
+  const words = fold($("q").value).split(/\s+/).filter(Boolean);
+  return records.filter((r) =>
+    words.every((w) => r._search.includes(w)) &&
+    (!$("f-lang").value || r.analysis.language === $("f-lang").value) &&
+    (!$("f-type").value || r.analysis.document_type === $("f-type").value) &&
+    (!$("f-year").value || year(r) === $("f-year").value) &&
+    ($("f-flag").value !== "disputed" || r.analysis.disputed_readings.length > 0) &&
+    ($("f-flag").value !== "photo" || needsPhoto(r)));
+}
+
+// Chronologicky; strany bez data na konec.
+const sorted = (list) => list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
+
+function renderList() {
+  const shown = sorted(visible());
+  $("count").textContent = `${shown.length} z ${records.length} stran`;
+  const list = $("list"); list.replaceChildren();
+  if (!shown.length) list.append(el("div", "empty", records.length ? "Nic neodpovídá hledání." : "Zatím žádné zpracované strany."));
+  shown.forEach((r) => {
+    const item = el("div", "item" + (r === current ? " active" : ""));
+    item.append(el("div", "date", title(r)), el("div", "type", [r.analysis.document_type, author(r)].filter(Boolean).join(" · ")));
+    const badges = el("div", "badges");
+    badges.append(el("span", "badge", r.analysis.language));
+    if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
+    if (needsPhoto(r)) badges.append(el("span", "badge warn", "dofotit"));
+    item.append(badges);
+    item.onclick = () => { current = r; renderList(); renderDetail(r); };
+    list.append(item);
+  });
+}
+
+// Text s vyznačenými nejistými místy [?] a případně s nalezenou citací.
+function markedText(text, found) {
+  const box = el("div", "text");
+  const pattern = /\[\?\]|\[[^\]\n]{1,40}\]/g;
+  let last = 0, match;
+  const pushPlain = (s) => {
+    if (found && s.includes(found)) {
+      const i = s.indexOf(found);
+      box.append(s.slice(0, i)); const m = el("mark", "found", found); box.append(m); box.append(s.slice(i + found.length));
+      setTimeout(() => m.scrollIntoView({ block: "center" }), 0);
+      found = null;
+    } else box.append(s);
+  };
+  while ((match = pattern.exec(text))) { pushPlain(text.slice(last, match.index)); box.append(el("mark", "", match[0])); last = pattern.lastIndex; }
+  pushPlain(text.slice(last));
+  return box;
+}
+
+function photoViewer(r) {
+  const viewer = el("div", "viewer");
+  if (!r.photo_url) { viewer.append(el("div", "nophoto", `Fotka ${r.image} není ve složce s fotkami.`)); return viewer; }
+  const img = el("img"); img.src = r.photo_url; img.alt = r.image;
+  let scale = 1, rotation = 0, x = 0, y = 0;
+  const apply = () => { img.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) rotate(${rotation}deg) scale(${scale})`; };
+  const tools = el("div", "tools");
+  [["↻", "Otočit", () => { rotation = (rotation + 90) % 360; }], ["+", "Přiblížit", () => { scale *= 1.4; }],
+   ["−", "Oddálit", () => { scale = Math.max(0.5, scale / 1.4); }], ["⟲", "Původní", () => { scale = 1; rotation = 0; x = 0; y = 0; }]]
+    .forEach(([label, hint, action]) => { const b = el("button", "", label); b.title = hint; b.onclick = (e) => { e.stopPropagation(); action(); apply(); }; tools.append(b); });
+  viewer.onwheel = (e) => { e.preventDefault(); scale = Math.min(12, Math.max(0.5, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); apply(); };
+  viewer.onmousedown = (e) => {
+    const startX = e.clientX - x, startY = e.clientY - y; viewer.style.cursor = "grabbing";
+    const move = (ev) => { x = ev.clientX - startX; y = ev.clientY - startY; apply(); };
+    const up = () => { viewer.style.cursor = ""; window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
+  apply(); viewer.append(tools, img);
+  return viewer;
+}
+
+function table(headers, rows, quoteColumn, onQuote) {
+  if (!rows.length) return el("div", "none", "žádné");
+  const t = el("table"); const head = el("tr");
+  headers.forEach((h) => head.append(el("th", "", h))); t.append(head);
+  rows.forEach((row) => {
+    const tr = el("tr");
+    row.forEach((cell, i) => {
+      const td = el("td", i === quoteColumn ? "quote" : "", cell === "" || cell == null ? "—" : String(cell));
+      if (i === quoteColumn && cell) { td.title = "Ukázat v přepisu"; td.onclick = () => onQuote(cell); }
+      tr.append(td);
+    });
+    t.append(tr);
+  });
+  return t;
+}
+
+function renderDetail(r) {
+  const a = r.analysis, e = r.entities, d = $("detail");
+  d.replaceChildren(); d.scrollTop = 0;
+  d.append(el("h2", "", `${a.document_type}${author(r) ? " – " + author(r) : ""}`));
+  const place = e.place_of_issue.name_as_written ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}` : "místo neuvedeno";
+  d.append(el("div", "sub", `${title(r)} · ${place} · ${a.language}, ${a.script} · ${r.image}`));
+
+  const tabs = [["Regest", a.summary_cs], ["Přepis", a.corrected_transcription], ["Rozepsaná verze", a.expanded_transcription],
+                ["Překlad", a.translation_cs], ["Surový přepis (Gemini)", r.gemini_transcription]];
+  const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div");
+  const show = (index, found) => {
+    [...tabBar.children].forEach((b, i) => b.classList.toggle("on", i === index));
+    const next = markedText(tabs[index][1] || "", found); textBox.replaceWith(next); textBox = next;
+  };
+  tabs.forEach(([label], i) => { const b = el("button", "", label); b.onclick = () => show(i); tabBar.append(b); });
+  right.append(tabBar, textBox);
+  const split = el("div", "split"); split.append(photoViewer(r), right); d.append(split);
+  show(0);
+  const showQuote = (q) => { show(1, q); split.scrollIntoView({ behavior: "smooth" }); };
+
+  const facts = el("div", "facts");
+  const fact = (k, v, warn) => { const f = el("div", "fact" + (warn ? " warn" : "")); f.append(el("div", "k", k), el("div", "", v || "—")); facts.append(f); };
+  const date = e.document_date;
+  fact("Datum", date.as_written ? `${date.as_written} → ${date.normalized || "?"}${date.uncertain ? " (nejisté)" : ""}` : "", date.uncertain);
+  fact("Rozsah na stránce", a.continuity);
+  fact("Archivní razítko", a.visible_archival_data.archive_stamp);
+  fact("Signatura", a.visible_archival_data.call_number);
+  fact("Folio", a.visible_archival_data.folio);
+  fact("Forma", `${a.physical_features.document_form}, vlastnoruční podpis: ${a.physical_features.autograph_signature}, rukou: ${a.physical_features.hands_count || "nelze určit"}`);
+  if (a.physical_features.other_features) fact("Pečeť, marginálie, poznámky", a.physical_features.other_features);
+  const quality = a.photo_quality;
+  fact("Kvalita fotky", `${quality.readability}${quality.issues.length ? " – " + quality.issues.join(", ") : ""}${quality.note ? ". " + quality.note : ""}`, needsPhoto(r));
+  fact("Témata", e.topics.join(", "));
+  d.append(el("h3", "", "Údaje o listině"), facts);
+
+  // Značku [?] přidáme jen tam, kde ji text nemá už sám.
+  const u = (x) => (x.uncertain && !String(x.name_as_written ?? x.as_written).includes("[?]") ? " [?]" : "");
+  d.append(el("h3", "", "Osoby"), table(["v listině", "do rejstříku", "role", "titul / funkce", "citace"],
+    e.persons.map((p) => [p.name_as_written + u(p), p.name_normalized, p.role, p.title_or_function, p.quote]), 4, showQuote));
+  d.append(el("h3", "", "Místa"), table(["v listině", "dnes", "role", "citace"],
+    e.places.map((p) => [p.name_as_written + u(p), p.name_modern, p.role, p.quote]), 3, showQuote));
+  d.append(el("h3", "", "Instituce"), table(["v listině", "sjednoceně", "citace"],
+    e.organizations.map((o) => [o.name_as_written, o.name_normalized, o.quote]), 2, showQuote));
+  d.append(el("h3", "", "Zmíněná data"), table(["v listině", "ISO", "význam", "citace"],
+    e.dates_mentioned.map((x) => [x.as_written + u(x), x.normalized, x.meaning, x.quote]), 3, showQuote));
+  d.append(el("h3", "", "Částky"), table(["v listině", "hodnota", "měna", "význam", "citace"],
+    e.amounts.map((x) => [x.as_written + u(x), x.value, x.currency, x.meaning, x.quote]), 4, showQuote));
+  d.append(el("h3", "", "Sporná místa"), table(["řádek", "Gemini", "Claude", "proč"],
+    a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), -1));
+
+  const cost = r.usage.reduce((sum, x) => sum + (x.cost_usd || 0), 0);
+  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD`));
+}
+
+renderList();
+const first = sorted(visible())[0];
+if (first) { current = first; renderList(); renderDetail(first); }
+</script>
+</body>
+</html>
