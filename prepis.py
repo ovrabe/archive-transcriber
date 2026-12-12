@@ -28,6 +28,9 @@ MIME_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", 
 LANGUAGES = {
     "es": "španělština, 17. století (písmo procesal nebo humanistická kurzíva)",
     "de": "němčina, 17. století, novogotický kurent (latinské výrazy bývají psané humanistickým písmem)",
+    # Výčet nejčastějších možností modelu pomáhá, ale nesmí ho svázat – proto "nejspíš".
+    "auto": "neurčeno – jazyk, písmo i období urči sám podle listiny "
+            "(nejspíš španělština, němčina, latina nebo francouzština, 16.–19. století)",
 }
 
 # Claude API přijme obrázek do ~5 MB; fotky z mobilu bývají větší. Gemini dostává originál,
@@ -128,7 +131,7 @@ def find_images(only_file: str) -> list:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Přepis a překlad fotek archivních listin z inbox/.")
-    parser.add_argument("--jazyk", required=True, choices=LANGUAGES, help="es = španělština, de = němčina (kurent)")
+    parser.add_argument("--jazyk", required=True, choices=LANGUAGES, help="es = španělština, de = němčina (kurent), auto = model určí jazyk sám")
     parser.add_argument("--kontext", default="", help='např. "Sevilla, 1643, notářský zápis, zmiňuje rod Mendoza"')
     parser.add_argument("--soubor", default="", help="zpracovat jen jeden soubor z inbox/")
     parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už výstup mají")
@@ -166,7 +169,9 @@ def main() -> int:
             failures += 1
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
-        output_path.write_text(build_markdown(image_path, language, args.kontext, transcription, review),
+        # U "auto" by se do hlavičky propsal pokyn pro model; čtenáři stačí vědět, kde jazyk najde.
+        language_label = "automaticky (viz regest)" if args.jazyk == "auto" else language
+        output_path.write_text(build_markdown(image_path, language_label, args.kontext, transcription, review),
                                encoding="utf-8")
         print(f"✓ {image_path.name} → hotovo/{output_path.name}")
 

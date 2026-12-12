@@ -19,4 +19,4 @@ Vrať přesně tyto sekce v Markdownu, v tomhle pořadí:
 (tabulka: řádek | přepis od Gemini | tvoje čtení | proč je to nejisté; když žádná nejsou, napiš "žádná")
 
 ## Regest
-(2–4 věty: typ listiny, datum, místo, osoby, o čem je)
+(2–4 věty: typ listiny, jazyk a písmo, datum, místo, osoby, o čem je)

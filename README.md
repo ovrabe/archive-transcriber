@@ -32,7 +32,7 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 
 | Přepínač | Význam |
 |---|---|
-| `--jazyk es` / `de` | španělština / němčina (kurent) |
+| `--jazyk es` / `de` / `auto` | španělština / němčina (kurent) / jazyk určí model sám |
 | `--kontext "…"` | co o listině víte – místo, rok, typ, očekávaná jména; výrazně zlepšuje přepis |
 | `--soubor nazev.jpg` | zpracovat jen jednu fotku |
 | `--znovu` | přepsat i fotky, které už výsledek mají |
