@@ -37,11 +37,13 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 | `--soubor nazev.jpg` | zpracovat jen jednu fotku |
 | `--znovu` | přepsat i fotky, které už výsledek mají |
 
-Výsledky jsou v `hotovo/<název fotky>.md`. Už zpracované fotky se při dalším spuštění přeskakují.
+Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se všemi daty (přepis, překlad, regest, osoby, místa, data, částky, archivní a fyzické znaky, kvalita fotky – vždy s citací z přepisu) a `<název fotky>.md`, čitelná podoba téhož. Fotky, které už mají `.json`, se při dalším spuštění přeskakují.
+
+Zpracování má tři volání: Gemini přepíše fotku, Claude Opus přepis zkontroluje proti fotce a přeloží, levný Claude Haiku pak z hotového textu vytáhne osoby, místa a data.
 
 Každý výsledek uvádí spotřebu tokenů a cenu; vše se navíc zapisuje do `hotovo/naklady.csv` a na konci běhu se vypíše souhrn s odhadem pro 1000 stran. Ceník je v `naklady.py`.
 
-Prompty jsou v `prompts/` a ladí se tam, ne v kódu. Modely se nastavují v `.env` (`GEMINI_MODEL`, `CLAUDE_MODEL`).
+Prompty jsou v `prompts/` a ladí se tam, ne v kódu. Modely se nastavují v `.env` (`GEMINI_MODEL`, `CLAUDE_MODEL`, `ENTITY_MODEL`).
 
 ## Testy
 

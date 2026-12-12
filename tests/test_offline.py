@@ -1,6 +1,7 @@
 """Testy bez volání API – zdarma, pár sekund. Spuštění: pytest"""
 import base64
 import io
+import json
 
 import pytest
 from PIL import Image
@@ -8,7 +9,7 @@ from PIL import Image
 import naklady
 import modely
 import prepis
-from conftest import make_image
+from conftest import make_image, sample_analysis, sample_entities
 
 
 @pytest.fixture
@@ -23,12 +24,14 @@ def fake_api(monkeypatch):
         return "SUROVÝ PŘEPIS", naklady.Usage("gemini-3.8-flash", 1000, 2000)
 
     def fake_claude(client, image_path, transcription, language, context):
-        return "## Opravený doslovný přepis\n\n## Regest\n", naklady.Usage("claude-opus-5-5", 5000, 3000)
+        return sample_analysis(), naklady.Usage("claude-opus-5-5", 5000, 3000)
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(modely, "transcribe_with_gemini", fake_gemini)
     monkeypatch.setattr(modely, "review_with_claude", fake_claude)
+    monkeypatch.setattr(modely, "extract_entities",
+                        lambda client, analysis: (sample_entities(), naklady.Usage("claude-haiku-5-5", 800, 400)))
     # Falešné klienty si zapamatují, s jakým nastavením je skript vytvořil.
     monkeypatch.setattr(modely.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
     monkeypatch.setattr(modely.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
@@ -85,7 +88,13 @@ def test_image_is_processed_and_kept(fake_api, folders):
     photo = make_image(inbox / "listina 1.jpg")  # mezera v názvu jako u fotek z mobilu
     assert run(folders) == 0
     result = (output / "listina 1.md").read_text(encoding="utf-8")
-    assert "SUROVÝ PŘEPIS" in result and "## Regest" in result
+    assert "SUROVÝ PŘEPIS" in result and "## Regest" in result and "Zeelandre" in result
+    record = json.loads((output / "listina 1.json").read_text(encoding="utf-8"))
+    assert record["entities"]["persons"][0]["role"] == "pisatel"
+    assert record["analysis"]["photo_quality"]["issues"] == ["uříznutý text"]
+    assert [u["model"] for u in record["usage"]] == ["gemini-3.8-flash", "claude-opus-5-5", "claude-haiku-5-5"]
+    assert record["gemini_transcription"] == "SUROVÝ PŘEPIS"
+    assert len(record["prompt_version"]) == 10
     assert photo.exists(), "fotka musí zůstat v inboxu"
 
 
@@ -93,16 +102,31 @@ def test_existing_result_is_never_overwritten(fake_api, folders):
     inbox, output = folders
     make_image(inbox / "listina.jpg")
     output.mkdir()
+    (output / "listina.json").write_text("PŮVODNÍ ZÁZNAM", encoding="utf-8")
     (output / "listina.md").write_text("PŮVODNÍ VÝSLEDEK", encoding="utf-8")
     run(folders)
+    assert (output / "listina.json").read_text(encoding="utf-8") == "PŮVODNÍ ZÁZNAM"
     assert (output / "listina.md").read_text(encoding="utf-8") == "PŮVODNÍ VÝSLEDEK"
     assert photo_calls(fake_api) == [], "API se nemá volat pro hotovou fotku"
+
+
+def test_old_format_result_is_redone(fake_api, folders):
+    """Výsledek z doby před JSONem (jen .md) se zpracuje znovu v novém formátu."""
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+    output.mkdir()
+    (output / "listina.md").write_text("STARÝ FORMÁT", encoding="utf-8")
+    run(folders)
+    assert photo_calls(fake_api) == ["listina.jpg"]
+    assert (output / "listina.json").exists()
+    assert "## Osoby" in (output / "listina.md").read_text(encoding="utf-8")
 
 
 def test_znovu_overwrites_on_request(fake_api, folders):
     inbox, output = folders
     make_image(inbox / "listina.jpg")
     output.mkdir()
+    (output / "listina.json").write_text("PŮVODNÍ ZÁZNAM", encoding="utf-8")
     (output / "listina.md").write_text("PŮVODNÍ VÝSLEDEK", encoding="utf-8")
     run(folders, "--znovu")
     assert "SUROVÝ PŘEPIS" in (output / "listina.md").read_text(encoding="utf-8")
@@ -114,14 +138,17 @@ def test_one_failure_does_not_stop_the_batch(fake_api, folders):
     make_image(inbox / "b_dobra.jpg")
     assert run(folders) == 1, "chyba se musí projevit v návratovém kódu"
     assert not (output / "a_vadna.md").exists()
+    assert not (output / "a_vadna.json").exists(), "po chybě nesmí zůstat napůl hotový záznam"
     assert (output / "b_dobra.md").exists()
 
 
-def test_auto_language_header(fake_api, folders):
+def test_auto_language_is_recorded(fake_api, folders):
     inbox, output = folders
     make_image(inbox / "listina.jpg")
     prepis.main(["--jazyk", "auto", "--inbox", str(inbox), "--vystup", str(output)])
-    assert "**Jazyk:** automaticky (viz regest)" in (output / "listina.md").read_text(encoding="utf-8")
+    record = json.loads((output / "listina.json").read_text(encoding="utf-8"))
+    assert record["language_hint"] == "auto"
+    assert "**Jazyk a písmo:** španělština, humanistická kurzíva" in (output / "listina.md").read_text(encoding="utf-8")
 
 
 def test_large_photo_is_shrunk_for_claude(tmp_path):

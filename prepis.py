@@ -6,11 +6,13 @@ Spuštění:  python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský 
 import argparse
 import os
 import sys
+import json
 from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+import export_md
 import modely
 import naklady
 
@@ -28,18 +30,24 @@ LANGUAGES = {
 }
 
 
-def build_markdown(image_path: Path, language: str, context: str, transcription: str, review: str,
-                   usages: list) -> str:
-    return (
-        f"# {image_path.name}\n\n"
-        f"- **Jazyk:** {language}\n"
-        f"- **Kontext:** {context or 'neuveden'}\n"
-        f"- **Modely:** {modely.gemini_model()} (přepis), {modely.claude_model()} (kontrola, překlad)\n"
-        f"- **Zpracováno:** {date.today().isoformat()}\n"
-        f"- **Spotřeba:** {naklady.format_usage(usages)}\n\n"
-        f"## Surový přepis (Gemini)\n\n{transcription}\n\n"
-        f"{review}\n"
-    )
+def build_record(image_path: Path, language_hint: str, context: str, transcription: str, analysis,
+                 entities, usages: list) -> dict:
+    """Vše o jedné straně v jednom záznamu. Ukládá se jako JSON a z něj vzniká .md i databáze."""
+    return {
+        "image": image_path.name,
+        "processed": date.today().isoformat(),
+        "gemini_model": modely.gemini_model(),
+        "claude_model": modely.claude_model(),
+        "entity_model": modely.entity_model(),
+        "prompt_version": modely.prompt_version(),
+        "language_hint": language_hint,
+        "context": context,
+        "gemini_transcription": transcription,
+        "usage": [{"model": u.model, "input_tokens": u.input_tokens, "output_tokens": u.output_tokens,
+                   "cost_usd": u.cost_usd} for u in usages],
+        "analysis": analysis.model_dump(),
+        "entities": entities.model_dump(),
+    }
 
 
 def find_images(inbox_dir: Path, only_file: str) -> list:
@@ -92,7 +100,9 @@ def main(argv: list = None) -> int:
 
     for image_path in images:
         output_path = args.vystup / f"{image_path.stem}.md"
-        if output_path.exists() and not args.znovu:
+        record_path = args.vystup / f"{image_path.stem}.json"
+        # Hotová je strana se záznamem JSON; samotné .md (starý formát) znamená zpracovat znovu.
+        if record_path.exists() and not args.znovu:
             print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
             continue
         print(f"… {image_path.name}: přepis (Gemini)")
@@ -101,17 +111,19 @@ def main(argv: list = None) -> int:
             transcription, gemini_usage = modely.transcribe_with_gemini(gemini_client, image_path, language,
                                                                         args.kontext)
             print(f"… {image_path.name}: kontrola a překlad (Claude)")
-            review, claude_usage = modely.review_with_claude(claude_client, image_path, transcription,
+            analysis, claude_usage = modely.review_with_claude(claude_client, image_path, transcription,
                                                              language, args.kontext)
+            print(f"… {image_path.name}: osoby, místa, data (text)")
+            entities, entity_usage = modely.extract_entities(claude_client, analysis)
         except Exception as error:
             failures += 1
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
-        usages = [gemini_usage, claude_usage]
-        # U "auto" by se do hlavičky propsal pokyn pro model; čtenáři stačí vědět, kde jazyk najde.
-        language_label = "automaticky (viz regest)" if args.jazyk == "auto" else language
-        output_path.write_text(build_markdown(image_path, language_label, args.kontext, transcription, review,
-                                              usages), encoding="utf-8")
+        usages = [gemini_usage, claude_usage, entity_usage]
+        record = build_record(image_path, args.jazyk, args.kontext, transcription, analysis, entities,
+                              usages)
+        record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        output_path.write_text(export_md.render(record), encoding="utf-8")
         naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)
         pages.append(usages)
         cost = naklady.page_cost(usages)

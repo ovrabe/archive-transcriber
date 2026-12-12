@@ -4,15 +4,18 @@ Stojí jednotky centů, potřebují klíče v .env. Spuštění: pytest -m live
 Ověřují, že pipeline funguje celá – ne kvalitu čtení skutečného rukopisu
 (vysázený text je mnohem snazší než ruka ze 17. století).
 """
+import json
+
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+import modely
 import prepis
 
 pytestmark = pytest.mark.live
 
-SECTIONS = ["## Surový přepis (Gemini)", "## Opravený doslovný přepis", "## Rozepsaná verze",
-            "## Překlad do češtiny", "## Sporná místa", "## Regest"]
+SECTIONS = ["## Regest", "## Opravený doslovný přepis", "## Rozepsaná verze", "## Překlad do češtiny",
+            "## Sporná místa", "## Osoby", "## Místa", "## Zmíněná data", "## Surový přepis (Gemini)"]
 
 SPANISH = ["En la ciudad de Sevilla a doze dias del mes",
            "de março de mill y seiscientos y quarenta",
@@ -47,24 +50,38 @@ def process(folders, name, lines, language, upside_down=False):
     result = (output / f"{name}.md").read_text(encoding="utf-8")
     for section in SECTIONS:
         assert section in result, f"ve výsledku chybí sekce {section}"
-    return result
-
-
-def regest(result):
-    return result.split("## Regest", 1)[1].lower()
+    record = json.loads((output / f"{name}.json").read_text(encoding="utf-8"))
+    return {**record["analysis"], **record["entities"]}
 
 
 def test_spanish_page(folders):
-    result = process(folders, "spanelska", SPANISH, "es")
-    assert "Sevilla" in result
-    assert "Mendoza" in result
+    analysis = process(folders, "spanelska", SPANISH, "es")
+    assert any("Sevilla" in place["name_as_written"] for place in analysis["places"]
+               + [analysis["place_of_issue"]])
+    assert any("Mendoza" in person["name_as_written"] for person in analysis["persons"])
+    assert analysis["document_date"]["normalized"].startswith("1643")
 
 
 def test_auto_detects_latin(folders):
-    result = process(folders, "latinska", LATIN, "auto")
-    assert "latin" in regest(result), "regest má uvést, že listina je latinsky"
+    analysis = process(folders, "latinska", LATIN, "auto")
+    assert "latin" in analysis["language"].lower()
 
 
 def test_upside_down_page(folders):
-    result = process(folders, "otocena", SPANISH, "es", upside_down=True)
-    assert "Sevilla" in result, "otočenou stránku má model přečíst"
+    analysis = process(folders, "otocena", SPANISH, "es", upside_down=True)
+    assert "Sevilla" in analysis["corrected_transcription"], "otočenou stránku má model přečíst"
+    assert "otočené" in analysis["photo_quality"]["issues"]
+
+
+def test_claude_alone_returns_structure(tmp_path):
+    """Jen Claude, s ručně daným přepisem: funguje, i když je vyčerpaný limit Gemini."""
+    photo = tmp_path / "spanelska.jpg"
+    write_page(photo, SPANISH)
+    prepis.load_dotenv(prepis.PROJECT_DIR / ".env")
+    _, claude_client = modely.create_clients()
+    analysis, usage = modely.review_with_claude(claude_client, photo, "\n".join(SPANISH), prepis.LANGUAGES["es"], "")
+    assert "Mendoza" in analysis.corrected_transcription
+    entities, entity_usage = modely.extract_entities(claude_client, analysis)
+    assert any("Mendoza" in person.name_as_written for person in entities.persons)
+    assert entities.document_date.normalized.startswith("1643")
+    print(f"\nSpotřeba: {usage.model} {usage.cost_usd:.4f} USD, {entity_usage.model} {entity_usage.cost_usd:.5f} USD")

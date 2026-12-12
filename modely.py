@@ -3,6 +3,7 @@
 Odděleno od prepis.py, aby stejná volání mohl použít i dávkový režim.
 """
 import base64
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from google.genai import types
 from PIL import Image
 
 import naklady
+import struktura
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 
@@ -38,10 +40,23 @@ def claude_model() -> str:
     return os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 
 
+def entity_model() -> str:
+    # Vytažení údajů z hotového textu nepotřebuje silný model; Haiku stojí zlomek ceny Opusu.
+    return os.environ.get("ENTITY_MODEL", "claude-haiku-5-5")
+
+
 def create_clients() -> tuple:
     gemini_client = genai.Client(http_options=types.HttpOptions(retry_options=GEMINI_RETRY))
     claude_client = anthropic.Anthropic(max_retries=CLAUDE_MAX_RETRIES)
     return gemini_client, claude_client
+
+
+def prompt_version() -> str:
+    """Krátký otisk obou promptů: z uloženého výsledku pak jde zpětně poznat, jakým zadáním vznikl."""
+    digest = hashlib.sha256()
+    for name in ("prepis.md", "kontrola_preklad.md", "udaje.md"):
+        digest.update((PROMPTS_DIR / name).read_bytes())
+    return digest.hexdigest()[:10]
 
 
 def load_prompt(name: str, **values: str) -> str:
@@ -85,10 +100,12 @@ def image_for_claude(image_path: Path) -> str:
 
 def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,
                        language: str, context: str) -> tuple:
-    response = client.beta.messages.create(
+    # parse() pošle tvar odpovědi API a výsledek rovnou zkontroluje proti struktura.PageAnalysis.
+    response = client.beta.messages.parse(
         model=claude_model(),
         max_tokens=16000,
         output_config={"effort": "high"},
+        output_format=struktura.PageAnalysis,
         # Když Claude požadavek odmítne, API ho samo zopakuje na záložním modelu.
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
@@ -105,8 +122,31 @@ def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcript
     )
     if response.stop_reason == "refusal":
         raise RuntimeError("Claude požadavek odmítl.")
-    text = "".join(block.text for block in response.content if block.type == "text").strip()
+    # Useknutý JSON se nedá přečíst, proto je to chyba strany, ne varování jako dřív u textu.
     if response.stop_reason == "max_tokens":
-        text += "\n\n> **Pozor:** odpověď byla useknutá (došel limit délky)."
+        raise RuntimeError("Claudova odpověď byla useknutá (došel limit délky).")
+    if response.parsed_output is None:
+        raise RuntimeError("Claude nevrátil strukturovanou odpověď.")
     # response.model, ne nastavený model: při odmítnutí mohl odpovědět záložní model s jinou cenou.
-    return text, naklady.Usage(response.model, response.usage.input_tokens, response.usage.output_tokens)
+    return response.parsed_output, naklady.Usage(response.model, response.usage.input_tokens,
+                                                 response.usage.output_tokens)
+
+
+def extract_entities(client: anthropic.Anthropic, analysis: struktura.PageAnalysis) -> tuple:
+    """Z opraveného přepisu vytáhne osoby, místa, data, částky… Bez fotky, takže levně a dá se zopakovat."""
+    response = client.messages.parse(
+        model=entity_model(),
+        max_tokens=8000,
+        output_format=struktura.TextEntities,
+        system=load_prompt("udaje.md"),
+        messages=[{"role": "user", "content": f"<prepis>\n{analysis.corrected_transcription}\n</prepis>\n\n"
+                                               f"<preklad>\n{analysis.translation_cs}\n</preklad>"}],
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Claude odmítl vytáhnout údaje z textu.")
+    if response.stop_reason == "max_tokens":
+        raise RuntimeError("Vytažení údajů bylo useknuté (došel limit délky).")
+    if response.parsed_output is None:
+        raise RuntimeError("Claude nevrátil strukturované údaje.")
+    return response.parsed_output, naklady.Usage(response.model, response.usage.input_tokens,
+                                                 response.usage.output_tokens)
