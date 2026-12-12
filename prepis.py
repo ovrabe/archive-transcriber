@@ -33,6 +33,13 @@ LANGUAGES = {
             "(nejspíš španělština, němčina, latina nebo francouzština, 16.–19. století)",
 }
 
+# Gemini bez tohoto nastavení při přetížení (503) hned vzdá. 429 záměrně neopakujeme:
+# na bezplatné úrovni znamená vyčerpaný denní limit a čekání by nepomohlo.
+GEMINI_RETRY = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=60.0,
+                                      http_status_codes=[500, 502, 503, 504])
+# Claude SDK opakuje dočasné chyby samo (výchozí 2×); pro dlouhé dávky přidáme rezervu.
+CLAUDE_MAX_RETRIES = 4
+
 # Claude API přijme obrázek do ~5 MB; fotky z mobilu bývají větší. Gemini dostává originál,
 # protože právě on čte rukopis a potřebuje co nejvíc detailu.
 CLAUDE_MAX_EDGE_PX = 2000
@@ -156,8 +163,8 @@ def main(argv: list = None) -> int:
         return 0
 
     language = LANGUAGES[args.jazyk]
-    gemini_client = genai.Client()
-    claude_client = anthropic.Anthropic()
+    gemini_client = genai.Client(http_options=types.HttpOptions(retry_options=GEMINI_RETRY))
+    claude_client = anthropic.Anthropic(max_retries=CLAUDE_MAX_RETRIES)
     args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
 

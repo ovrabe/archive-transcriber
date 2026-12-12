@@ -27,9 +27,14 @@ def fake_api(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(prepis, "transcribe_with_gemini", fake_gemini)
     monkeypatch.setattr(prepis, "review_with_claude", fake_claude)
-    monkeypatch.setattr(prepis.genai, "Client", lambda: None)
-    monkeypatch.setattr(prepis.anthropic, "Anthropic", lambda: None)
+    # Falešné klienty si zapamatují, s jakým nastavením je skript vytvořil.
+    monkeypatch.setattr(prepis.genai, "Client", lambda **kwargs: calls.append(("gemini_client", kwargs)))
+    monkeypatch.setattr(prepis.anthropic, "Anthropic", lambda **kwargs: calls.append(("claude_client", kwargs)))
     return calls
+
+
+def photo_calls(calls):
+    return [call for call in calls if isinstance(call, str)]
 
 
 def run(folders, *extra):
@@ -64,7 +69,7 @@ def test_unsupported_formats_are_skipped(fake_api, folders, capsys):
     (folders[0] / "foto.heic").touch()
     (folders[0] / "poznamky.txt").touch()
     run(folders)
-    assert fake_api == []
+    assert photo_calls(fake_api) == []
     assert capsys.readouterr().out.count("nepodporovaný formát") == 2
 
 
@@ -89,7 +94,7 @@ def test_existing_result_is_never_overwritten(fake_api, folders):
     (output / "listina.md").write_text("PŮVODNÍ VÝSLEDEK", encoding="utf-8")
     run(folders)
     assert (output / "listina.md").read_text(encoding="utf-8") == "PŮVODNÍ VÝSLEDEK"
-    assert fake_api == [], "API se nemá volat pro hotovou fotku"
+    assert photo_calls(fake_api) == [], "API se nemá volat pro hotovou fotku"
 
 
 def test_znovu_overwrites_on_request(fake_api, folders):
@@ -123,3 +128,56 @@ def test_large_photo_is_shrunk_for_claude(tmp_path):
     width, height = Image.open(io.BytesIO(data)).size
     assert max(width, height) <= prepis.CLAUDE_MAX_EDGE_PX
     assert len(data) < 5 * 1024 * 1024
+
+
+def test_clients_retry_temporary_errors(fake_api, folders):
+    make_image(folders[0] / "listina.jpg")
+    run(folders)
+    settings = dict(call for call in fake_api if isinstance(call, tuple))
+    retry = settings["gemini_client"]["http_options"].retry_options
+    assert retry.attempts >= 3
+    assert 503 in retry.http_status_codes, "přetížení Gemini (503) se musí opakovat"
+    assert 429 not in retry.http_status_codes, "vyčerpaný limit (429) nemá smysl opakovat"
+    assert settings["claude_client"]["max_retries"] >= 3
+
+
+def test_gemini_really_retries_on_503():
+    """Lokální falešný server odpoví dvakrát 503 a napotřetí uspěje – nic se neposílá ven."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from google.genai import types
+
+    attempts = []
+
+    class OverloadedThenOk(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            attempts.append(1)
+            if len(attempts) <= 2:
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(b'{"error": {"code": 503, "status": "UNAVAILABLE"}}')
+                return
+            body = json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}}]})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), OverloadedThenOk)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # Stejné nastavení jako ve skriptu, jen s kratším čekáním, ať test netrvá dlouho.
+        fast_retry = prepis.GEMINI_RETRY.model_copy(update={"initial_delay": 0.05, "max_delay": 0.2})
+        client = prepis.genai.Client(api_key="test", http_options=types.HttpOptions(
+            base_url=f"http://127.0.0.1:{server.server_port}", retry_options=fast_retry))
+        response = client.models.generate_content(model="test-model", contents="test")
+    finally:
+        server.shutdown()
+    assert response.text == "OK"
+    assert len(attempts) == 3
