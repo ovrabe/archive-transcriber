@@ -5,6 +5,7 @@ import io
 import pytest
 from PIL import Image
 
+import naklady
 import prepis
 from conftest import make_image
 
@@ -18,10 +19,10 @@ def fake_api(monkeypatch):
         calls.append(image_path.name)
         if "vadna" in image_path.name:
             raise RuntimeError("simulovaná chyba API")
-        return "SUROVÝ PŘEPIS"
+        return "SUROVÝ PŘEPIS", naklady.Usage("gemini-3.8-flash", 1000, 2000)
 
     def fake_claude(client, image_path, transcription, language, context):
-        return "## Opravený doslovný přepis\n\n## Regest\n"
+        return "## Opravený doslovný přepis\n\n## Regest\n", naklady.Usage("claude-opus-5-5", 5000, 3000)
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")

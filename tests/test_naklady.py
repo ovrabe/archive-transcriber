@@ -1,0 +1,50 @@
+"""Testy měření spotřeby a ceny – bez API."""
+import csv
+
+import pytest
+
+import naklady
+import prepis
+from conftest import make_image
+from test_offline import fake_api, run  # noqa: F401  (fixture se používá přes parametr)
+
+
+def test_cost_from_price_list():
+    # Opus: 5000 × 4 USD + 3000 × 20 USD za milion = 0.02 + 0.06
+    assert naklady.Usage("claude-opus-5-5", 5000, 3000).cost_usd == pytest.approx(0.08)
+
+
+def test_unknown_model_has_no_price():
+    assert naklady.Usage("neznamy-model", 1000, 1000).cost_usd is None
+    assert naklady.page_cost([naklady.Usage("neznamy-model", 1, 1)]) is None
+
+
+def test_log_has_header_once_and_row_per_model(tmp_path):
+    log = tmp_path / "naklady.csv"
+    usages = [naklady.Usage("gemini-3.8-flash", 1000, 2000), naklady.Usage("claude-opus-5-5", 5000, 3000)]
+    naklady.append_to_log(log, "a.jpg", usages)
+    naklady.append_to_log(log, "b.jpg", usages)
+    rows = list(csv.reader(log.open(encoding="utf-8")))
+    assert rows[0] == naklady.CSV_HEADER
+    assert len(rows) == 1 + 4
+
+
+def test_summary_extrapolates_to_1000_pages():
+    page = [naklady.Usage("claude-opus-5-5", 5000, 3000)]  # 0.08 USD
+    text = naklady.summary([page, page])
+    assert "Zpracováno stran: 2" in text
+    assert "Odhad pro 1000 stran: 80 USD" in text
+
+
+def test_summary_warns_about_missing_price():
+    text = naklady.summary([[naklady.Usage("neznamy-model", 1, 1)]])
+    assert "chybí cena" in text
+
+
+def test_run_writes_usage_to_result_and_log(fake_api, folders, capsys):
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+    run(folders)
+    assert "**Spotřeba:**" in (output / "listina.md").read_text(encoding="utf-8")
+    assert (output / "naklady.csv").exists()
+    assert "Odhad pro 1000 stran" in capsys.readouterr().out

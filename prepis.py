@@ -17,6 +17,8 @@ from google import genai
 from google.genai import types
 from PIL import Image
 
+import naklady
+
 PROJECT_DIR = Path(__file__).parent
 INBOX_DIR = PROJECT_DIR / "inbox"
 OUTPUT_DIR = PROJECT_DIR / "hotovo"
@@ -53,10 +55,11 @@ def load_prompt(name: str, **values: str) -> str:
     return text
 
 
-def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> str:
+def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> tuple:
     prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
     response = client.models.generate_content(
-        model=os.environ.get("GEMINI_MODEL", "gemini-4-carbon"),
+        model=model,
         contents=[
             types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()]),
             prompt,
@@ -66,7 +69,11 @@ def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str
     )
     if not response.text:
         raise RuntimeError("Gemini vrátil prázdnou odpověď (možná zablokovaný obsah nebo nečitelná fotka).")
-    return response.text.strip()
+    meta = response.usage_metadata
+    # Google účtuje „přemýšlení“ jako výstup, ale vykazuje ho zvlášť – sečteme obojí.
+    usage = naklady.Usage(model, meta.prompt_token_count or 0,
+                          (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0))
+    return response.text.strip(), usage
 
 
 def image_for_claude(image_path: Path) -> str:
@@ -80,7 +87,7 @@ def image_for_claude(image_path: Path) -> str:
 
 
 def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,
-                       language: str, context: str) -> str:
+                       language: str, context: str) -> tuple:
     response = client.beta.messages.create(
         model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
         max_tokens=16000,
@@ -104,17 +111,20 @@ def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcript
     text = "".join(block.text for block in response.content if block.type == "text").strip()
     if response.stop_reason == "max_tokens":
         text += "\n\n> **Pozor:** odpověď byla useknutá (došel limit délky)."
-    return text
+    # response.model, ne nastavený model: při odmítnutí mohl odpovědět záložní model s jinou cenou.
+    return text, naklady.Usage(response.model, response.usage.input_tokens, response.usage.output_tokens)
 
 
-def build_markdown(image_path: Path, language: str, context: str, transcription: str, review: str) -> str:
+def build_markdown(image_path: Path, language: str, context: str, transcription: str, review: str,
+                   usages: list) -> str:
     return (
         f"# {image_path.name}\n\n"
         f"- **Jazyk:** {language}\n"
         f"- **Kontext:** {context or 'neuveden'}\n"
         f"- **Modely:** {os.environ.get('GEMINI_MODEL', 'gemini-4-carbon')} (přepis), "
         f"{os.environ.get('CLAUDE_MODEL', 'claude-opus-5-5')} (kontrola, překlad)\n"
-        f"- **Zpracováno:** {date.today().isoformat()}\n\n"
+        f"- **Zpracováno:** {date.today().isoformat()}\n"
+        f"- **Spotřeba:** {naklady.format_usage(usages)}\n\n"
         f"## Surový přepis (Gemini)\n\n{transcription}\n\n"
         f"{review}\n"
     )
@@ -167,6 +177,7 @@ def main(argv: list = None) -> int:
     claude_client = anthropic.Anthropic(max_retries=CLAUDE_MAX_RETRIES)
     args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
+    pages = []  # spotřeba každé zpracované strany, pro souhrn na konci
 
     for image_path in images:
         output_path = args.vystup / f"{image_path.stem}.md"
@@ -176,19 +187,27 @@ def main(argv: list = None) -> int:
         print(f"… {image_path.name}: přepis (Gemini)")
         # Jedna vadná fotka nesmí shodit celou dávku – chybu vypíšeme a jedeme dál.
         try:
-            transcription = transcribe_with_gemini(gemini_client, image_path, language, args.kontext)
+            transcription, gemini_usage = transcribe_with_gemini(gemini_client, image_path, language, args.kontext)
             print(f"… {image_path.name}: kontrola a překlad (Claude)")
-            review = review_with_claude(claude_client, image_path, transcription, language, args.kontext)
+            review, claude_usage = review_with_claude(claude_client, image_path, transcription, language,
+                                                      args.kontext)
         except Exception as error:
             failures += 1
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
+        usages = [gemini_usage, claude_usage]
         # U "auto" by se do hlavičky propsal pokyn pro model; čtenáři stačí vědět, kde jazyk najde.
         language_label = "automaticky (viz regest)" if args.jazyk == "auto" else language
-        output_path.write_text(build_markdown(image_path, language_label, args.kontext, transcription, review),
-                               encoding="utf-8")
-        print(f"✓ {image_path.name} → {args.vystup.name}/{output_path.name}")
+        output_path.write_text(build_markdown(image_path, language_label, args.kontext, transcription, review,
+                                              usages), encoding="utf-8")
+        naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)
+        pages.append(usages)
+        cost = naklady.page_cost(usages)
+        print(f"✓ {image_path.name} → {args.vystup.name}/{output_path.name}"
+              + (f" ({cost:.4f} USD)" if cost is not None else ""))
 
+    if pages:
+        print("\n" + naklady.summary(pages))
     return 1 if failures else 0
 
 

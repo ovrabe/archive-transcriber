@@ -39,6 +39,8 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 
 Výsledky jsou v `hotovo/<název fotky>.md`. Už zpracované fotky se při dalším spuštění přeskakují.
 
+Každý výsledek uvádí spotřebu tokenů a cenu; vše se navíc zapisuje do `hotovo/naklady.csv` a na konci běhu se vypíše souhrn s odhadem pro 1000 stran. Ceník je v `naklady.py`.
+
 Prompty jsou v `prompts/` a ladí se tam, ne v kódu. Modely se nastavují v `.env` (`GEMINI_MODEL`, `CLAUDE_MODEL`).
 
 ## Testy
