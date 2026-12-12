@@ -113,15 +113,15 @@ def build_markdown(image_path: Path, language: str, context: str, transcription:
     )
 
 
-def find_images(only_file: str) -> list:
+def find_images(inbox_dir: Path, only_file: str) -> list:
     if only_file:
-        candidates = [INBOX_DIR / only_file]
+        candidates = [inbox_dir / only_file]
     else:
-        candidates = sorted(path for path in INBOX_DIR.iterdir() if path.is_file() and not path.name.startswith("."))
+        candidates = sorted(path for path in inbox_dir.iterdir() if path.is_file() and not path.name.startswith("."))
     images = []
     for path in candidates:
         if not path.exists():
-            print(f"✗ {path.name}: soubor v inbox/ neexistuje")
+            print(f"✗ {path.name}: soubor v {inbox_dir.name}/ neexistuje")
         elif path.suffix.lower() not in MIME_TYPES:
             print(f"– {path.name}: přeskakuji, nepodporovaný formát (podporuji {', '.join(MIME_TYPES)})")
         else:
@@ -129,13 +129,17 @@ def find_images(only_file: str) -> list:
     return images
 
 
-def main() -> int:
+def main(argv: list = None) -> int:
+    # argv umožňuje testům volat main() přímo, bez spouštění dalšího procesu.
     parser = argparse.ArgumentParser(description="Přepis a překlad fotek archivních listin z inbox/.")
     parser.add_argument("--jazyk", required=True, choices=LANGUAGES, help="es = španělština, de = němčina (kurent), auto = model určí jazyk sám")
     parser.add_argument("--kontext", default="", help='např. "Sevilla, 1643, notářský zápis, zmiňuje rod Mendoza"')
     parser.add_argument("--soubor", default="", help="zpracovat jen jeden soubor z inbox/")
     parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už výstup mají")
-    args = parser.parse_args()
+    # Jiné složky slouží hlavně testům, aby nikdy nesáhly na skutečné inbox/ a hotovo/.
+    parser.add_argument("--inbox", type=Path, default=INBOX_DIR, help="složka s fotkami (výchozí inbox/)")
+    parser.add_argument("--vystup", type=Path, default=OUTPUT_DIR, help="složka pro výsledky (výchozí hotovo/)")
+    args = parser.parse_args(argv)
 
     load_dotenv(PROJECT_DIR / ".env")
     missing = [key for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY") if not os.environ.get(key)]
@@ -143,19 +147,22 @@ def main() -> int:
         print(f"Chybí klíče v .env: {', '.join(missing)}. Zkopíruj .env.example jako .env a doplň je.")
         return 1
 
-    images = find_images(args.soubor)
+    if not args.inbox.is_dir():
+        print(f"Složka {args.inbox} neexistuje.")
+        return 1
+    images = find_images(args.inbox, args.soubor)
     if not images:
-        print("V inbox/ není nic ke zpracování.")
+        print(f"V {args.inbox.name}/ není nic ke zpracování.")
         return 0
 
     language = LANGUAGES[args.jazyk]
     gemini_client = genai.Client()
     claude_client = anthropic.Anthropic()
-    OUTPUT_DIR.mkdir(exist_ok=True)
+    args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
 
     for image_path in images:
-        output_path = OUTPUT_DIR / f"{image_path.stem}.md"
+        output_path = args.vystup / f"{image_path.stem}.md"
         if output_path.exists() and not args.znovu:
             print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
             continue
@@ -173,7 +180,7 @@ def main() -> int:
         language_label = "automaticky (viz regest)" if args.jazyk == "auto" else language
         output_path.write_text(build_markdown(image_path, language_label, args.kontext, transcription, review),
                                encoding="utf-8")
-        print(f"✓ {image_path.name} → hotovo/{output_path.name}")
+        print(f"✓ {image_path.name} → {args.vystup.name}/{output_path.name}")
 
     return 1 if failures else 0
 

@@ -41,6 +41,16 @@ Výsledky jsou v `hotovo/<název fotky>.md`. Už zpracované fotky se při dalš
 
 Prompty jsou v `prompts/` a ladí se tam, ne v kódu. Modely se nastavují v `.env` (`GEMINI_MODEL`, `CLAUDE_MODEL`).
 
+## Testy
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+pytest            # bez API, zdarma, pár sekund
+pytest -m live    # skutečná API na umělých stránkách, stojí jednotky centů
+```
+
+Testy běží v dočasných složkách a skutečné `inbox/` a `hotovo/` nikdy nemění – hlídá to pojistka v `tests/conftest.py`.
+
 ## Kam odcházejí data
 
 Každá fotka se posílá do Google (Gemini API) a do Anthropic (Claude API). Bezplatná úroveň Gemini API smí data použít ke zlepšování produktů Google – pro neveřejné fondy používejte placenou úroveň. Před nahráním snímků ověřte podmínky archivu, který je pořídil.
