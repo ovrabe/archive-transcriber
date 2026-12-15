@@ -42,7 +42,7 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 
 Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se všemi daty (přepis, překlad, regest, osoby, místa, data, částky, archivní a fyzické znaky, kvalita fotky – vždy s citací z přepisu) a `<název fotky>.md`, čitelná podoba téhož. Fotky, které už mají `.json`, se při dalším spuštění přeskakují.
 
-Po zpracování se navíc aktualizuje souhrnná tabulka `hotovo/index.csv` (lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`), a ze všech `.json` si můžete vygenerovat lokální HTML prohlížeč přes `python prohlizec.py`.
+Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py` nebo `python export_md.py` pro obnovení `.md` souborů).
 
 Zpracování má tři volání: Gemini přepíše fotku, Claude Opus přepis zkontroluje proti fotce a přeloží, levný Claude Haiku pak z hotového textu vytáhne osoby, místa a data.
 

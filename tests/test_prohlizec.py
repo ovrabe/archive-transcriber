@@ -7,6 +7,7 @@ import json
 
 import prohlizec
 from conftest import make_image, sample_analysis, sample_entities
+from test_offline import run
 
 
 def write_record(folder, image, **analysis_changes):
@@ -91,3 +92,26 @@ def test_viewer_includes_rotation_memory_and_shortcuts(folders):
     assert "archivni-prepis:rot:" in page
     assert "ArrowRight" in page
     assert page.count("</script>") == 2
+
+
+def test_path_traversal_in_record_is_rejected(folders):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox.parent / "tajny.jpg")
+    record = {"image": "../tajny.jpg", "processed": "2026-12-15", "gemini_model": "g", "claude_model": "c",
+              "entity_model": "h", "prompt_version": "abc", "language_hint": "auto", "context": "",
+              "gemini_transcription": "SUROVÝ", "usage": [],
+              "analysis": sample_analysis().model_dump(), "entities": sample_entities().model_dump()}
+    (output / "tajny.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
+    records = embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))
+    assert len(records) == 1
+    assert records[0]["photo_url"] == ""
+
+
+def test_prepis_updates_prohlizec_html(fake_api, folders):
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+    assert run(folders) == 0
+    page = (output / "prohlizec.html").read_text(encoding="utf-8")
+    assert [r["image"] for r in embedded_records(page)] == ["listina.jpg"]

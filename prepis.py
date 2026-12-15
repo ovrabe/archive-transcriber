@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 import export_md
 import modely
 import naklady
+import prohlizec
 import rejstrik
 
 PROJECT_DIR = Path(__file__).parent
@@ -79,12 +80,16 @@ def find_images(inbox_dir: Path, only_file: str) -> list:
     else:
         candidates = sorted(path for path in inbox_dir.iterdir() if path.is_file() and not path.name.startswith("."))
     images = []
+    seen_stems = {}
     for path in candidates:
         if not path.exists():
             print(f"✗ {path.name}: soubor v {inbox_dir.name}/ neexistuje")
         elif path.suffix.lower() not in modely.MIME_TYPES:
             print(f"– {path.name}: přeskakuji, nepodporovaný formát (podporuji {', '.join(modely.MIME_TYPES)})")
+        elif path.stem in seen_stems:
+            print(f"✗ {path.name}: kolize názvu s {seen_stems[path.stem]} (stejný název bez přípony), přeskakuji")
         else:
+            seen_stems[path.stem] = path.name
             images.append(path)
     return images
 
@@ -191,8 +196,8 @@ def main(argv: list = None) -> int:
             review_model=review_usage.model,
             entities_model=entity_usage.model,
         )
-        record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        output_path.write_text(export_md.render(record), encoding="utf-8")
+        rejstrik.atomic_write_text(record_path, json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        rejstrik.atomic_write_text(output_path, export_md.render(record), encoding="utf-8")
         naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)
         pages.append(usages)
         cost = naklady.page_cost(usages)
@@ -201,6 +206,7 @@ def main(argv: list = None) -> int:
 
     if pages:
         rejstrik.write_index(args.vystup)
+        prohlizec.write_viewer(args.vystup, args.inbox)
         print("\n" + naklady.summary(pages))
     return 1 if failures else 0
 

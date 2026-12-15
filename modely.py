@@ -89,6 +89,9 @@ def entity_model() -> str:
 
 # Bez explicitního timeoutu může zaseknutý požadavek při přetížení čekat i několik minut.
 GEMINI_TIMEOUT_MS = 120_000
+# Gemini Developer API přijme inline obrázek do 20 MB; necháváme bezpečnou rezervu.
+GEMINI_MAX_INLINE_BYTES = 18 * 1024 * 1024
+GEMINI_MAX_EDGE_PX = 4000
 
 
 def create_clients(need_gemini: bool = True, need_claude: bool = True) -> tuple:
@@ -115,7 +118,13 @@ def load_prompt(name: str, **values: str) -> str:
 
 
 def _image_part(image_path: Path):
-    return types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()])
+    data = image_path.read_bytes()
+    mime_type = MIME_TYPES[image_path.suffix.lower()]
+    if len(data) > GEMINI_MAX_INLINE_BYTES:
+        # Obří skeny nad limit Gemini API zmenšíme s vysokým rozlišením jako JPEG.
+        data = resize_to_jpeg(image_path, max_edge=GEMINI_MAX_EDGE_PX)
+        mime_type = "image/jpeg"
+    return types.Part.from_bytes(data=data, mime_type=mime_type)
 
 
 def _call_gemini(client: genai.Client, model: str, contents, config: types.GenerateContentConfig) -> tuple:

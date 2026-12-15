@@ -5,9 +5,14 @@ Spuštění:  python rejstrik.py
 """
 import argparse
 import csv
+import io
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+import naklady
 
 PROJECT_DIR = Path(__file__).parent
 
@@ -52,6 +57,18 @@ def load_records(output_dir: Path) -> list[dict]:
     return records
 
 
+def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
+    """Zapíše text přes dočasný soubor ve stejné složce, aby přerušení nenechalo rozbitý soubor."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
+            handle.write(content)
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 def _clean(value) -> str:
     return " ".join(str(value or "").split())
 
@@ -80,7 +97,7 @@ def record_to_row(record: dict) -> list:
     quality = analysis["photo_quality"]
     persons = entities["persons"]
 
-    return [
+    row = [
         record["image"],
         _clean(doc_date.get("normalized")),
         _clean(doc_date.get("as_written")),
@@ -105,6 +122,7 @@ def record_to_row(record: dict) -> list:
         _needs_retake(quality),
         _clean(record.get("processed")),
     ]
+    return [cell if isinstance(cell, int) else naklady.safe_csv_cell(cell) for cell in row]
 
 
 def write_index(output_dir: Path) -> tuple[Path, int]:
@@ -112,12 +130,13 @@ def write_index(output_dir: Path) -> tuple[Path, int]:
     records = load_records(output_dir)
     records.sort(key=lambda r: (r["entities"]["document_date"].get("normalized") or "9999", r["image"]))
     index_path = output_dir / "index.csv"
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(CSV_HEADER)
+    for record in records:
+        writer.writerow(record_to_row(record))
     # UTF-8 s BOM, aby Excel na Windows i macOS správně načetl českou diakritiku.
-    with index_path.open("w", newline="", encoding="utf-8-sig") as csv_file:
-        writer = csv.writer(csv_file)
-        writer.writerow(CSV_HEADER)
-        for record in records:
-            writer.writerow(record_to_row(record))
+    atomic_write_text(index_path, buf.getvalue(), encoding="utf-8-sig")
     return index_path, len(records)
 
 

@@ -28,11 +28,22 @@ def _heic_preview(photo: Path, output_dir: Path) -> Path:
     return preview
 
 
+def _safe_photo_path(inbox_dir: Path, image_name: str):
+    """Ochrana proti podvržené cestě mimo složku inbox/ (path traversal v JSONu)."""
+    if not image_name:
+        return None
+    inbox_root = inbox_dir.resolve()
+    candidate = (inbox_dir / image_name).resolve()
+    if not candidate.is_relative_to(inbox_root) or candidate == inbox_root:
+        return None
+    return candidate
+
+
 def load_records(output_dir: Path, inbox_dir: Path) -> list:
     records = rejstrik.load_records(output_dir)
     for record in records:
-        photo = inbox_dir / record["image"]
-        if photo.exists():
+        photo = _safe_photo_path(inbox_dir, str(record.get("image", "")))
+        if photo is not None and photo.exists():
             display_photo = _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
             # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
             record["photo_url"] = quote(os.path.relpath(display_photo, output_dir))
@@ -49,6 +60,13 @@ def render_page(records: list) -> str:
     return TEMPLATE_PATH.read_text(encoding="utf-8").replace("__DATA__", data)
 
 
+def write_viewer(output_dir: Path, inbox_dir: Path) -> tuple[Path, list]:
+    records = load_records(output_dir, inbox_dir)
+    page_path = output_dir / "prohlizec.html"
+    rejstrik.atomic_write_text(page_path, render_page(records), encoding="utf-8")
+    return page_path, records
+
+
 def main(argv: list = None) -> int:
     parser = argparse.ArgumentParser(description="Vygeneruje prohlížeč výsledků hotovo/prohlizec.html.")
     parser.add_argument("--inbox", type=Path, default=PROJECT_DIR / "inbox", help="složka s fotkami")
@@ -58,9 +76,7 @@ def main(argv: list = None) -> int:
     if not args.vystup.is_dir():
         print(f"Složka {args.vystup} neexistuje – nejdřív spusť prepis.py.")
         return 1
-    records = load_records(args.vystup, args.inbox)
-    page_path = args.vystup / "prohlizec.html"
-    page_path.write_text(render_page(records), encoding="utf-8")
+    page_path, records = write_viewer(args.vystup, args.inbox)
     missing_photos = sum(1 for record in records if not record["photo_url"])
     print(f"✓ {page_path} ({len(records)} stran)"
           + (f", u {missing_photos} chybí fotka v {args.inbox.name}/" if missing_photos else ""))

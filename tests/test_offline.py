@@ -6,10 +6,11 @@ import json
 import pytest
 from PIL import Image
 
+import export_md
 import naklady
 import modely
 import prepis
-from conftest import make_image
+from conftest import make_image, sample_analysis, sample_entities
 
 
 def photo_calls(calls):
@@ -60,6 +61,29 @@ def test_heic_and_heif_are_supported(fake_api, folders):
     assert photo_calls(fake_api) == ["dalsi.heif", "iphone.heic"]
     assert (output / "iphone.json").exists()
     assert (output / "dalsi.md").exists()
+
+
+def test_duplicate_stem_is_skipped_without_overwriting(fake_api, folders, capsys):
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+    make_image(inbox / "listina.png")
+    assert run(folders) == 0
+    assert photo_calls(fake_api) == ["listina.jpg"]
+    assert "kolize názvu" in capsys.readouterr().out
+
+
+def test_export_md_cli_regenerates_markdown(tmp_path):
+    output = tmp_path / "hotovo"
+    output.mkdir()
+    record = {
+        "image": "listina.jpg", "processed": "2026-12-15", "gemini_model": "g",
+        "claude_model": "c", "entity_model": "h", "prompt_version": "abc",
+        "language_hint": "es", "context": "", "gemini_transcription": "SUROVÝ",
+        "usage": [], "analysis": sample_analysis().model_dump(), "entities": sample_entities().model_dump(),
+    }
+    (output / "listina.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    assert export_md.main(["--vystup", str(output)]) == 0
+    assert "## Regest" in (output / "listina.md").read_text(encoding="utf-8")
 
 
 def test_missing_single_file(fake_api, folders, capsys):
@@ -141,6 +165,15 @@ def test_large_photo_is_shrunk_for_claude(tmp_path):
     width, height = Image.open(io.BytesIO(data)).size
     assert max(width, height) <= modely.CLAUDE_MAX_EDGE_PX
     assert len(data) < 5 * 1024 * 1024
+
+
+def test_oversized_photo_is_shrunk_for_gemini(monkeypatch, tmp_path):
+    photo = make_image(tmp_path / "obri.png", size=(800, 600))
+    monkeypatch.setattr(modely, "GEMINI_MAX_INLINE_BYTES", 100)
+    monkeypatch.setattr(modely, "GEMINI_MAX_EDGE_PX", 200)
+    part = modely._image_part(photo)
+    assert part.inline_data.mime_type == "image/jpeg"
+    assert max(Image.open(io.BytesIO(part.inline_data.data)).size) <= 200
 
 
 @pytest.mark.parametrize("filename", ["iphone.heic", "iphone.jpg"])

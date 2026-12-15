@@ -1,7 +1,15 @@
 """Čitelná podoba výsledku: z uloženého záznamu strany (JSON) sestaví Markdown.
 
 Markdown je jen pohled na data. Zdrojem je JSON, takže se .md dá kdykoli vygenerovat znovu bez placení API.
+Spuštění pro přegenerování všech .md:  python export_md.py
 """
+import argparse
+import sys
+from pathlib import Path
+
+import rejstrik
+
+PROJECT_DIR = Path(__file__).parent
 
 
 def _uncertain(item: dict) -> str:
@@ -96,3 +104,23 @@ def render(record: dict) -> str:
         f"## Surový přepis (Gemini)\n\n```\n{record['gemini_transcription']}\n```",
     ]
     return "\n".join(parts) + "\n"
+
+
+def main(argv: list = None) -> int:
+    parser = argparse.ArgumentParser(description="Přegeneruje .md soubory ze všech .json v hotovo/.")
+    parser.add_argument("--vystup", type=Path, default=PROJECT_DIR / "hotovo", help="složka s výsledky .json")
+    args = parser.parse_args(argv)
+
+    if not args.vystup.is_dir():
+        print(f"Složka {args.vystup} neexistuje – nejdřív spusť prepis.py.")
+        return 1
+    records = rejstrik.load_records(args.vystup)
+    for record in records:
+        stem = Path(record["image"]).stem
+        rejstrik.atomic_write_text(args.vystup / f"{stem}.md", render(record), encoding="utf-8")
+    print(f"✓ přegenerováno {len(records)} .md souborů v {args.vystup}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

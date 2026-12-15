@@ -31,10 +31,20 @@ class Usage:
 
     @property
     def cost_usd(self):
-        prices = PRICES_PER_MILLION.get(self.model)
+        prices = lookup_prices(self.model)
         if prices is None:
             return None
         return (self.input_tokens * prices[0] + self.output_tokens * prices[1]) / 1_000_000
+
+
+def lookup_prices(model: str):
+    """Najde cenu pro přesný název modelu, případně verzi se snapshotovým příponovým datem."""
+    if model in PRICES_PER_MILLION:
+        return PRICES_PER_MILLION[model]
+    for base, prices in sorted(PRICES_PER_MILLION.items(), key=lambda item: len(item[0]), reverse=True):
+        if model.startswith(base + "-"):
+            return prices
+    return None
 
 
 def page_cost(usages: list):
@@ -60,8 +70,16 @@ def append_to_log(log_path: Path, image_name: str, usages: list) -> None:
             writer.writerow(CSV_HEADER)
         for usage in usages:
             cost = "" if usage.cost_usd is None else f"{usage.cost_usd:.6f}"
-            writer.writerow([date.today().isoformat(), image_name, usage.model,
+            writer.writerow([date.today().isoformat(), safe_csv_cell(image_name), usage.model,
                              usage.input_tokens, usage.output_tokens, cost])
+
+
+def safe_csv_cell(value) -> str:
+    """Ochrana proti vyhodnocení buněk začínajících =, +, -, @ jako vzorce v Excelu."""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
 
 
 def summary(pages: list) -> str:

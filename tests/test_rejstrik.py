@@ -78,3 +78,12 @@ def test_prepis_updates_index_csv(fake_api, folders):
     assert rows[0]["soubor"] == "listina.jpg"
     assert rows[0]["osoby"] == "Zeelandre, Jacques de"
     assert rows[0]["temata"] == "nevyplacená penze"
+
+
+def test_csv_neutralizes_formula_prefixes(tmp_path):
+    output = tmp_path / "hotovo"
+    output.mkdir()
+    _write_record(output, "listina.jpg", summary_cs="= por assignar =")
+    assert rejstrik.main(["--vystup", str(output)]) == 0
+    rows = _read_csv(output / "index.csv")
+    assert rows[0]["regest"] == "'= por assignar ="
