@@ -36,6 +36,9 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 | `--kontext "…"` | co o listině víte – místo, rok, typ, očekávaná jména; výrazně zlepšuje přepis |
 | `--soubor nazev.jpg` | zpracovat jen jednu fotku |
 | `--znovu` | přepsat i fotky, které už výsledek mají |
+| `--jen-claude` | nevolat Gemini, použít jeho dřívější přepis |
+| `--jen-gemini` | celou pipeline (přepis, kontrolu i entity) pustit jen přes Gemini API |
+| `--usporny` | úspornější modely: `gemini-4-hydrogen` (`LOW`) + `claude-sonnet-5-5` (u `--jen-gemini` čistě Google `Hydrogen LOW` + `Flash` entity) |
 
 Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se všemi daty (přepis, překlad, regest, osoby, místa, data, částky, archivní a fyzické znaky, kvalita fotky – vždy s citací z přepisu) a `<název fotky>.md`, čitelná podoba téhož. Fotky, které už mají `.json`, se při dalším spuštění přeskakují.
 

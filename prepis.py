@@ -32,14 +32,15 @@ LANGUAGES = {
 
 
 def build_record(image_path: Path, language_hint: str, context: str, transcription: str, analysis,
-                 entities, usages: list, gemini_model: str = "") -> dict:
+                 entities, usages: list, gemini_model: str = "", review_model: str = "",
+                 entities_model: str = "") -> dict:
     """Vše o jedné straně v jednom záznamu. Ukládá se jako JSON a z něj vzniká .md i databáze."""
     return {
         "image": image_path.name,
         "processed": date.today().isoformat(),
         "gemini_model": gemini_model or modely.gemini_model(),
-        "claude_model": modely.claude_model(),
-        "entity_model": modely.entity_model(),
+        "claude_model": review_model or modely.claude_model(),
+        "entity_model": entities_model or modely.entity_model(),
         "prompt_version": modely.prompt_version(),
         "language_hint": language_hint,
         "context": context,
@@ -95,15 +96,25 @@ def main(argv: list = None) -> int:
     parser.add_argument("--kontext", default="", help='např. "Sevilla, 1643, notářský zápis, zmiňuje rod Mendoza"')
     parser.add_argument("--soubor", default="", help="zpracovat jen jeden soubor z inbox/")
     parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už výstup mají")
-    parser.add_argument("--jen-claude", action="store_true",
-                        help="nevolat Gemini, použít jeho přepis z dřívějšího výsledku (fotky bez něj přeskočí)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--jen-claude", action="store_true",
+                      help="nevolat Gemini, použít jeho přepis z dřívějšího výsledku (fotky bez něj přeskočí)")
+    mode.add_argument("--jen-gemini", action="store_true",
+                      help="celou pipeline (přepis, kontrolu i entity) zpracovat jen přes Gemini API")
+    parser.add_argument("--usporny", action="store_true",
+                        help="úspornější modely: Hydrogen (LOW) + Claude Sonnet (nebo čistě Google u --jen-gemini)")
     # Jiné složky slouží hlavně testům, aby nikdy nesáhly na skutečné inbox/ a hotovo/.
     parser.add_argument("--inbox", type=Path, default=INBOX_DIR, help="složka s fotkami (výchozí inbox/)")
     parser.add_argument("--vystup", type=Path, default=OUTPUT_DIR, help="složka pro výsledky (výchozí hotovo/)")
     args = parser.parse_args(argv)
 
     load_dotenv(PROJECT_DIR / ".env")
-    missing = [key for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY") if not os.environ.get(key)]
+    required_keys = []
+    if not args.jen_claude:
+        required_keys.append("GEMINI_API_KEY")
+    if not args.jen_gemini:
+        required_keys.append("ANTHROPIC_API_KEY")
+    missing = [key for key in required_keys if not os.environ.get(key)]
     if missing:
         print(f"Chybí klíče v .env: {', '.join(missing)}. Zkopíruj .env.example jako .env a doplň je.")
         return 1
@@ -117,7 +128,15 @@ def main(argv: list = None) -> int:
         return 0
 
     language = LANGUAGES[args.jazyk]
-    gemini_client, claude_client = modely.create_clients()
+    gemini_client, claude_client = modely.create_clients(
+        need_gemini=not args.jen_claude,
+        need_claude=not args.jen_gemini,
+    )
+    transcribe_kw = {"model": "gemini-4-hydrogen", "thinking_level": "LOW"} if args.usporny else {}
+    review_kw = ({"model": "gemini-4-hydrogen", "thinking_level": "LOW"} if (args.jen_gemini and args.usporny)
+                 else {"model": "claude-sonnet-5-5"} if (not args.jen_gemini and args.usporny)
+                 else {})
+    entity_kw = {"model": "gemini-3.8-flash", "thinking_level": "LOW"} if (args.jen_gemini and args.usporny) else {}
     args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
     pages = []  # spotřeba každé zpracované strany, pro souhrn na konci
@@ -140,13 +159,21 @@ def main(argv: list = None) -> int:
         # Jedna vadná fotka nesmí shodit celou dávku – chybu vypíšeme a jedeme dál.
         try:
             if not args.jen_claude:
-                transcription, gemini_usage = modely.transcribe_with_gemini(gemini_client, image_path, language,
-                                                                            args.kontext)
-            print(f"… {image_path.name}: kontrola a překlad (Claude)")
-            analysis, claude_usage = modely.review_with_claude(claude_client, image_path, transcription,
-                                                             language, args.kontext)
-            print(f"… {image_path.name}: osoby, místa, data (text)")
-            entities, entity_usage = modely.extract_entities(claude_client, analysis)
+                transcription, gemini_usage = modely.transcribe_with_gemini(
+                    gemini_client, image_path, language, args.kontext, **transcribe_kw)
+            if args.jen_gemini:
+                print(f"… {image_path.name}: kontrola a překlad (Gemini)")
+                analysis, review_usage = modely.review_with_gemini(
+                    gemini_client, image_path, transcription, language, args.kontext, **review_kw)
+                print(f"… {image_path.name}: osoby, místa, data (Gemini)")
+                entities, entity_usage = modely.extract_entities_with_gemini(
+                    gemini_client, analysis, **entity_kw)
+            else:
+                print(f"… {image_path.name}: kontrola a překlad (Claude)")
+                analysis, review_usage = modely.review_with_claude(
+                    claude_client, image_path, transcription, language, args.kontext, **review_kw)
+                print(f"… {image_path.name}: osoby, místa, data (text)")
+                entities, entity_usage = modely.extract_entities(claude_client, analysis)
         except modely.QuotaExhausted as error:
             # Další fotky by narazily na stejný limit; hotové se při příštím spuštění přeskočí.
             failures += 1
@@ -157,9 +184,13 @@ def main(argv: list = None) -> int:
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
         # Uložený přepis od Gemini už byl zaplacený dřív, do ceny této strany se nepočítá.
-        usages = [claude_usage, entity_usage] if args.jen_claude else [gemini_usage, claude_usage, entity_usage]
-        record = build_record(image_path, args.jazyk, args.kontext, transcription, analysis, entities,
-                              usages, stored_model)
+        usages = [review_usage, entity_usage] if args.jen_claude else [gemini_usage, review_usage, entity_usage]
+        record = build_record(
+            image_path, args.jazyk, args.kontext, transcription, analysis, entities, usages,
+            gemini_model=stored_model or gemini_usage.model,
+            review_model=review_usage.model,
+            entities_model=entity_usage.model,
+        )
         record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         output_path.write_text(export_md.render(record), encoding="utf-8")
         naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)

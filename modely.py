@@ -47,9 +47,13 @@ class QuotaExhausted(Exception):
 
 
 def _quota_message(error: errors.ClientError) -> str:
+    body = error.details if isinstance(error.details, dict) else {}
+    raw = str(body) + " " + str(error)
+    if "limit: 0" in raw or "FreeTier" in raw and "limit: 0" in str(error):
+        return ("Tento model není na bezplatné úrovni Gemini API dostupný (denní limit 0). "
+                "Použijte gemini-3.8-flash / gemini-4-hydrogen, nebo v Google AI Studio zapněte placenou úroveň.")
     message = "Vyčerpaný limit Gemini."
     # Google v odpovědi posílá, za jak dlouho zkusit znovu, např. "56265s".
-    body = error.details if isinstance(error.details, dict) else {}
     for item in body.get("error", {}).get("details", []):
         delay = str(item.get("retryDelay", "")).rstrip("s")
         if delay.isdigit():
@@ -65,6 +69,15 @@ def gemini_model() -> str:
     return os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
 
 
+def gemini_review_model() -> str:
+    # V režimu --jen-gemini může kontrolu dělat jiný model Gemini než přepis (výchozí je GEMINI_MODEL).
+    return os.environ.get("GEMINI_REVIEW_MODEL") or gemini_model()
+
+
+def gemini_entity_model() -> str:
+    return os.environ.get("GEMINI_ENTITY_MODEL", "gemini-3.8-flash")
+
+
 def claude_model() -> str:
     return os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 
@@ -74,9 +87,14 @@ def entity_model() -> str:
     return os.environ.get("ENTITY_MODEL", "claude-haiku-5-5")
 
 
-def create_clients() -> tuple:
-    gemini_client = genai.Client(http_options=types.HttpOptions(retry_options=GEMINI_RETRY))
-    claude_client = anthropic.Anthropic(max_retries=CLAUDE_MAX_RETRIES)
+# Bez explicitního timeoutu může zaseknutý požadavek při přetížení čekat i několik minut.
+GEMINI_TIMEOUT_MS = 120_000
+
+
+def create_clients(need_gemini: bool = True, need_claude: bool = True) -> tuple:
+    gemini_client = (genai.Client(http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, retry_options=GEMINI_RETRY))
+                     if need_gemini else None)
+    claude_client = anthropic.Anthropic(max_retries=CLAUDE_MAX_RETRIES) if need_claude else None
     return gemini_client, claude_client
 
 
@@ -96,34 +114,85 @@ def load_prompt(name: str, **values: str) -> str:
     return text
 
 
-def _generate(client: genai.Client, model: str, image_path: Path, prompt: str):
-    return client.models.generate_content(
-        model=model,
-        contents=[
-            types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()]),
-            prompt,
-        ],
-        # Vysoké rozlišení obrázku: u drobného rukopisu dělá velký rozdíl.
-        config=types.GenerateContentConfig(media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH),
-    )
+def _image_part(image_path: Path):
+    return types.Part.from_bytes(data=image_path.read_bytes(), mime_type=MIME_TYPES[image_path.suffix.lower()])
 
 
-def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str) -> tuple:
-    prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
-    model = gemini_model()
+def _call_gemini(client: genai.Client, model: str, contents, config: types.GenerateContentConfig) -> tuple:
     try:
-        response = _generate(client, model, image_path, prompt)
+        response = client.models.generate_content(model=model, contents=contents, config=config)
     except errors.ClientError as error:
         if error.code == 429:
             raise QuotaExhausted(_quota_message(error)) from error
         raise
-    if not response.text:
-        raise RuntimeError("Gemini vrátil prázdnou odpověď (možná zablokovaný obsah nebo nečitelná fotka).")
     meta = response.usage_metadata
     # Google účtuje „přemýšlení“ jako výstup, ale vykazuje ho zvlášť – sečteme obojí.
     usage = naklady.Usage(model, meta.prompt_token_count or 0,
                           (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0))
+    return response, usage
+
+
+def _parse_gemini_schema(response, schema):
+    parsed = getattr(response, "parsed", None)
+    if isinstance(parsed, schema):
+        return parsed
+    if isinstance(parsed, dict):
+        return schema.model_validate(parsed)
+    if response.text:
+        return schema.model_validate_json(response.text)
+    raise RuntimeError("Gemini nevrátil strukturovanou odpověď.")
+
+
+def _thinking_config(thinking_level: str):
+    return types.ThinkingConfig(thinking_level=thinking_level.upper()) if thinking_level else None
+
+
+def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str, context: str,
+                           model: str = "", thinking_level: str = "") -> tuple:
+    prompt = load_prompt("prepis.md", jazyk=language, kontext=context or "neuveden")
+    model = model or gemini_model()
+    # Vysoké rozlišení obrázku: u drobného rukopisu dělá velký rozdíl.
+    config = types.GenerateContentConfig(
+        media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+        thinking_config=_thinking_config(thinking_level),
+    )
+    response, usage = _call_gemini(client, model, [_image_part(image_path), prompt], config)
+    if not response.text:
+        raise RuntimeError("Gemini vrátil prázdnou odpověď (možná zablokovaný obsah nebo nečitelná fotka).")
     return response.text.strip(), usage
+
+
+def review_with_gemini(client: genai.Client, image_path: Path, transcription: str,
+                       language: str, context: str, model: str = "", thinking_level: str = "") -> tuple:
+    """Kontrola přepisu, rozpis zkratek a překlad přes Gemini se strukturovaným výstupem."""
+    model = model or gemini_review_model()
+    user_text = (f"Jazyk a písmo: {language}\nKontext: {context or 'neuveden'}\n\n"
+                 f"Strojový přepis:\n<prepis>\n{transcription}\n</prepis>")
+    config = types.GenerateContentConfig(
+        system_instruction=load_prompt("kontrola_preklad.md"),
+        media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+        response_mime_type="application/json",
+        response_schema=struktura.PageAnalysis,
+        thinking_config=_thinking_config(thinking_level),
+    )
+    response, usage = _call_gemini(client, model, [_image_part(image_path), user_text], config)
+    return _parse_gemini_schema(response, struktura.PageAnalysis), usage
+
+
+def extract_entities_with_gemini(client: genai.Client, analysis: struktura.PageAnalysis,
+                                 model: str = "", thinking_level: str = "LOW") -> tuple:
+    """Vytažení osob, míst, dat a částek z hotového přepisu přes Gemini (bez fotky)."""
+    model = model or gemini_entity_model()
+    user_text = (f"<prepis>\n{analysis.corrected_transcription}\n</prepis>\n\n"
+                 f"<preklad>\n{analysis.translation_cs}\n</preklad>")
+    config = types.GenerateContentConfig(
+        system_instruction=load_prompt("udaje.md"),
+        response_mime_type="application/json",
+        response_schema=struktura.TextEntities,
+        thinking_config=_thinking_config(thinking_level),
+    )
+    response, usage = _call_gemini(client, model, user_text, config)
+    return _parse_gemini_schema(response, struktura.TextEntities), usage
 
 
 def resize_to_jpeg(image_path: Path, max_edge: int = CLAUDE_MAX_EDGE_PX) -> bytes:
@@ -142,10 +211,10 @@ def image_for_claude(image_path: Path) -> str:
 
 
 def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,
-                       language: str, context: str) -> tuple:
+                       language: str, context: str, model: str = "") -> tuple:
     # parse() pošle tvar odpovědi API a výsledek rovnou zkontroluje proti struktura.PageAnalysis.
     response = client.beta.messages.parse(
-        model=claude_model(),
+        model=model or claude_model(),
         max_tokens=16000,
         output_config={"effort": "high"},
         output_format=struktura.PageAnalysis,
@@ -175,10 +244,11 @@ def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcript
                                                  response.usage.output_tokens)
 
 
-def extract_entities(client: anthropic.Anthropic, analysis: struktura.PageAnalysis) -> tuple:
+def extract_entities(client: anthropic.Anthropic, analysis: struktura.PageAnalysis,
+                     model: str = "") -> tuple:
     """Z opraveného přepisu vytáhne osoby, místa, data, částky… Bez fotky, takže levně a dá se zopakovat."""
     response = client.messages.parse(
-        model=entity_model(),
+        model=model or entity_model(),
         max_tokens=8000,
         output_format=struktura.TextEntities,
         system=load_prompt("udaje.md"),

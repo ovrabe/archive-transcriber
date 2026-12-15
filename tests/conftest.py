@@ -91,16 +91,16 @@ def fake_api(monkeypatch):
     """Nahradí obě API falešnými funkcemi a zaznamená, které fotky dostaly."""
     calls = []
 
-    def fake_gemini(client, image_path, language, context):
+    def fake_gemini(client, image_path, language, context, model="", thinking_level=""):
         calls.append(image_path.name)
         if "vadna" in image_path.name:
             raise RuntimeError("simulovaná chyba API")
         if "limit" in image_path.name:
             raise modely.QuotaExhausted("Vyčerpaný limit Gemini. Zkuste to znovu za 15 h 37 min.")
-        return "SUROVÝ PŘEPIS", naklady.Usage("gemini-3.8-flash", 1000, 2000)
+        return "SUROVÝ PŘEPIS", naklady.Usage(model or "gemini-3.8-flash", 1000, 2000)
 
-    def fake_claude(client, image_path, transcription, language, context):
-        return sample_analysis(), naklady.Usage("claude-opus-5-5", 5000, 3000)
+    def fake_claude(client, image_path, transcription, language, context, model=""):
+        return sample_analysis(), naklady.Usage(model or "claude-opus-5-5", 5000, 3000)
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
