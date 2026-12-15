@@ -33,10 +33,15 @@
   .viewer .tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; z-index: 1; }
   .viewer .tools button { background: rgba(255,255,255,.9); padding: 3px 9px; }
   .viewer .nophoto { color: #b8ae9f; padding: 40px; text-align: center; }
-  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
   .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 11px; color: var(--muted); }
   .tabs button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 500; }
+  .tabs .copy-btn { margin-left: auto; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; color: var(--ink); background: var(--card); }
+  .tabs .copy-btn:hover { border-color: var(--accent); }
   .text { white-space: pre-wrap; font: 16px/1.65 Georgia, serif; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; height: 520px; overflow-y: auto; }
+  .line-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .ln { user-select: none; text-align: right; color: var(--muted); font: 12px/1.65 ui-monospace, SFMono-Regular, monospace; }
+  .line-txt { white-space: pre-wrap; min-width: 0; }
   mark { background: var(--warn-bg); color: var(--warn); border-radius: 3px; padding: 0 2px; }
   mark.found { background: #ffe08a; color: var(--ink); }
   .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
@@ -147,22 +152,55 @@ function renderList() {
   });
 }
 
-// Text s vyznačenými nejistými místy [?] a případně s nalezenou citací.
-function markedText(text, found) {
-  const box = el("div", "text");
+// Text s vyznačenými nejistými místy [?], volitelnými čísly řádků a případnou citací.
+function appendMarked(target, text, foundRef) {
   const pattern = /\[\?\]|\[[^\]\n]{1,40}\]/g;
   let last = 0, match;
   const pushPlain = (s) => {
-    if (found && s.includes(found)) {
-      const i = s.indexOf(found);
-      box.append(s.slice(0, i)); const m = el("mark", "found", found); box.append(m); box.append(s.slice(i + found.length));
+    if (foundRef.q && s.includes(foundRef.q)) {
+      const i = s.indexOf(foundRef.q);
+      target.append(s.slice(0, i));
+      const m = el("mark", "found", foundRef.q);
+      target.append(m, s.slice(i + foundRef.q.length));
       setTimeout(() => m.scrollIntoView({ block: "center" }), 0);
-      found = null;
-    } else box.append(s);
+      foundRef.q = null;
+    } else target.append(s);
   };
-  while ((match = pattern.exec(text))) { pushPlain(text.slice(last, match.index)); box.append(el("mark", "", match[0])); last = pattern.lastIndex; }
+  while ((match = pattern.exec(text))) {
+    pushPlain(text.slice(last, match.index));
+    target.append(el("mark", "", match[0]));
+    last = pattern.lastIndex;
+  }
   pushPlain(text.slice(last));
+}
+
+function markedText(text, found, numbered) {
+  const box = el("div", "text");
+  const foundRef = { q: found };
+  if (!numbered) {
+    appendMarked(box, text, foundRef);
+    return box;
+  }
+  String(text || "").split("\n").forEach((line, idx) => {
+    const row = el("div", "line-row");
+    const txt = el("span", "line-txt");
+    appendMarked(txt, line || " ", foundRef);
+    row.append(el("span", "ln", String(idx + 1)), txt);
+    box.append(row);
+  });
   return box;
+}
+
+async function copyText(text, btn) {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else {
+      const ta = el("textarea"); ta.value = text; document.body.append(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+    btn.textContent = "Zkopírováno ✓";
+  } catch { btn.textContent = "Nelze zkopírovat"; }
+  setTimeout(() => { btn.textContent = "Kopírovat"; }, 1400);
 }
 
 function photoViewer(r) {
@@ -211,18 +249,24 @@ function renderDetail(r) {
   const place = e.place_of_issue.name_as_written ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}` : "místo neuvedeno";
   d.append(el("div", "sub", `${title(r)} · ${place} · ${a.language}, ${a.script} · ${r.image}`));
 
-  const tabs = [["Regest", a.summary_cs], ["Přepis", a.corrected_transcription], ["Rozepsaná verze", a.expanded_transcription],
-                ["Překlad", a.translation_cs], ["Surový přepis (Gemini)", r.gemini_transcription]];
-  const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div");
+  const tabs = [["Regest", a.summary_cs, false], ["Přepis", a.corrected_transcription, true],
+                ["Rozepsaná verze", a.expanded_transcription, true], ["Překlad", a.translation_cs, false],
+                ["Surový přepis (Gemini)", r.gemini_transcription, true]];
+  const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div"), activeTab = 0;
   const show = (index, found) => {
-    [...tabBar.children].forEach((b, i) => b.classList.toggle("on", i === index));
-    const next = markedText(tabs[index][1] || "", found); textBox.replaceWith(next); textBox = next;
+    activeTab = index;
+    [...tabBar.children].forEach((b, i) => { if (!b.classList.contains("copy-btn")) b.classList.toggle("on", i === index); });
+    const next = markedText(tabs[index][1] || "", found, tabs[index][2]); textBox.replaceWith(next); textBox = next;
   };
   tabs.forEach(([label], i) => { const b = el("button", "", label); b.title = `Klávesa ${i + 1}`; b.onclick = () => show(i); tabBar.append(b); });
+  const copyBtn = el("button", "copy-btn", "Kopírovat");
+  copyBtn.title = "Zkopírovat text aktivní záložky";
+  copyBtn.onclick = () => copyText(tabs[activeTab][1] || "", copyBtn);
+  tabBar.append(copyBtn);
   right.append(tabBar, textBox);
   const pv = photoViewer(r);
   const split = el("div", "split"); split.append(pv.viewer, right); d.append(split);
-  show(0);
+  show(a.summary_cs ? 0 : 1);
   activeControls = { show, rotate: pv.rotate };
   const showQuote = (q) => { show(1, q); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
 

@@ -91,6 +91,8 @@ def test_viewer_includes_rotation_memory_and_shortcuts(folders):
     page = (output / "prohlizec.html").read_text(encoding="utf-8")
     assert "archivni-prepis:rot:" in page
     assert "ArrowRight" in page
+    assert "line-row" in page
+    assert "copy-btn" in page
     assert page.count("</script>") == 2
 
 

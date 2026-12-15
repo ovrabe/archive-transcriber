@@ -42,7 +42,7 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 
 Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se všemi daty (přepis, překlad, regest, osoby, místa, data, částky, archivní a fyzické znaky, kvalita fotky – vždy s citací z přepisu) a `<název fotky>.md`, čitelná podoba téhož. Fotky, které už mají `.json`, se při dalším spuštění přeskakují.
 
-Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py` nebo `python export_md.py` pro obnovení `.md` souborů).
+Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py`, `python export_md.py` pro obnovení `.md` souborů, nebo `python export_docx.py` pro export do Wordu `.docx`).
 
 Pro větší dávky (Gemini i Claude Batch API, sleva ~50 %) slouží dávkový běh:
 
