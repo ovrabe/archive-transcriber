@@ -90,8 +90,10 @@ def test_viewer_includes_rotation_memory_and_shortcuts(folders):
     prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
     page = (output / "prohlizec.html").read_text(encoding="utf-8")
     assert "archivni-prepis:rot:" in page
+    assert "archivni-prepis:tab" in page
     assert "ArrowRight" in page
     assert "line-row" in page
+    assert "tab-badge" in page
     assert "copy-btn" in page
     assert page.count("</script>") == 2
 
@@ -109,6 +111,38 @@ def test_path_traversal_in_record_is_rejected(folders):
     records = embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))
     assert len(records) == 1
     assert records[0]["photo_url"] == ""
+
+
+def test_symlinked_output_folder_keeps_relative_photo_url(folders, tmp_path):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox / "listina.jpg")
+    write_record(output, "listina.jpg")
+    symlink_output = tmp_path / "odkaz_vystup"
+    symlink_output.symlink_to(output)
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(symlink_output)]) == 0
+    records = embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))
+    assert records[0]["photo_url"] == "../inbox/listina.jpg"
+
+
+def test_web_root_and_cli_web_flag(folders, monkeypatch):
+    inbox, output = folders
+    output.mkdir()
+    write_record(output, "listina.jpg")
+    root, page_rel = prohlizec._web_root_and_rel(output, inbox)
+    assert root == output.parent.resolve()
+    assert page_rel == "vystup/prohlizec.html"
+
+    called = {}
+    monkeypatch.setattr(
+        prohlizec,
+        "serve_viewer",
+        lambda out, inb, port, open_browser: called.update(
+            {"out": out, "inb": inb, "port": port, "open": open_browser}
+        ),
+    )
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output), "--web", "--port", "9001", "--neotvirej"]) == 0
+    assert called == {"out": output, "inb": inbox, "port": 9001, "open": False}
 
 
 def test_prepis_updates_prohlizec_html(fake_api, folders):

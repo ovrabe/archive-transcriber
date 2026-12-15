@@ -38,8 +38,10 @@
   .tabs button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 500; }
   .tabs .copy-btn { margin-left: auto; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; color: var(--ink); background: var(--card); }
   .tabs .copy-btn:hover { border-color: var(--accent); }
+  .tab-badge { font-size: 11px; padding: 1px 5px; border-radius: 8px; margin-left: 5px; background: var(--warn-bg); color: var(--warn); }
   .text { white-space: pre-wrap; font: 16px/1.65 Georgia, serif; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; height: 520px; overflow-y: auto; }
   .line-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .line-row.hit { background: var(--warn-bg); border-radius: 4px; }
   .ln { user-select: none; text-align: right; color: var(--muted); font: 12px/1.65 ui-monospace, SFMono-Regular, monospace; }
   .line-txt { white-space: pre-wrap; min-width: 0; }
   mark { background: var(--warn-bg); color: var(--warn); border-radius: 3px; padding: 0 2px; }
@@ -103,6 +105,9 @@ $("q").oninput = renderList;
 let current = null;
 let activeControls = null;
 const rotKey = (r) => `archivni-prepis:rot:${r.image}`;
+const TAB_KEY = "archivni-prepis:tab";
+const loadTab = () => { try { const v = localStorage.getItem(TAB_KEY); return v == null ? null : Number(v); } catch { return null; } };
+const saveTab = (idx) => { try { localStorage.setItem(TAB_KEY, String(idx)); } catch {} };
 const loadRotation = (r) => { try { return Number(localStorage.getItem(rotKey(r))) || 0; } catch { return 0; } };
 const saveRotation = (r, deg) => {
   try {
@@ -174,20 +179,25 @@ function appendMarked(target, text, foundRef) {
   pushPlain(text.slice(last));
 }
 
-function markedText(text, found, numbered) {
+function markedText(text, found, numbered, targetLine) {
   const box = el("div", "text");
   const foundRef = { q: found };
   if (!numbered) {
     appendMarked(box, text, foundRef);
     return box;
   }
+  const hitLine = Number(targetLine) || 0;
+  let hitRow = null;
   String(text || "").split("\n").forEach((line, idx) => {
-    const row = el("div", "line-row");
+    const row = el("div", "line-row" + (hitLine === idx + 1 ? " hit" : ""));
+    if (hitLine === idx + 1) hitRow = row;
     const txt = el("span", "line-txt");
     appendMarked(txt, line || " ", foundRef);
     row.append(el("span", "ln", String(idx + 1)), txt);
     box.append(row);
   });
+  // Pokud se nepodařilo zvýraznit přesná citace (např. "[?]"), sjedeme aspoň na číslo řádku.
+  if (foundRef.q !== null && hitRow) setTimeout(() => hitRow.scrollIntoView({ block: "center" }), 0);
   return box;
 }
 
@@ -226,15 +236,19 @@ function photoViewer(r) {
   return { viewer, rotate };
 }
 
-function table(headers, rows, quoteColumn, onQuote) {
+function table(headers, rows, quoteColumn, onQuote, lineColumn) {
   if (!rows.length) return el("div", "none", "žádné");
   const t = el("table"); const head = el("tr");
   headers.forEach((h) => head.append(el("th", "", h))); t.append(head);
   rows.forEach((row) => {
     const tr = el("tr");
     row.forEach((cell, i) => {
-      const td = el("td", i === quoteColumn ? "quote" : "", cell === "" || cell == null ? "—" : String(cell));
-      if (i === quoteColumn && cell) { td.title = "Ukázat v přepisu"; td.onclick = () => onQuote(cell); }
+      const clickable = i === quoteColumn && (cell || (lineColumn != null && row[lineColumn]));
+      const td = el("td", clickable ? "quote" : "", cell === "" || cell == null ? "—" : String(cell));
+      if (clickable) {
+        td.title = "Ukázat v přepisu";
+        td.onclick = () => onQuote(cell, lineColumn != null ? row[lineColumn] : null);
+      }
       tr.append(td);
     });
     t.append(tr);
@@ -252,13 +266,21 @@ function renderDetail(r) {
   const tabs = [["Regest", a.summary_cs, false], ["Přepis", a.corrected_transcription, true],
                 ["Rozepsaná verze", a.expanded_transcription, true], ["Překlad", a.translation_cs, false],
                 ["Surový přepis (Gemini)", r.gemini_transcription, true]];
+  const qCount = (String(a.corrected_transcription || "").match(/\[\?\]/g) || []).length;
   const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div"), activeTab = 0;
-  const show = (index, found) => {
+  const show = (index, found, targetLine, persist = true) => {
     activeTab = index;
+    if (persist) saveTab(index);
     [...tabBar.children].forEach((b, i) => { if (!b.classList.contains("copy-btn")) b.classList.toggle("on", i === index); });
-    const next = markedText(tabs[index][1] || "", found, tabs[index][2]); textBox.replaceWith(next); textBox = next;
+    const next = markedText(tabs[index][1] || "", found, tabs[index][2], targetLine); textBox.replaceWith(next); textBox = next;
   };
-  tabs.forEach(([label], i) => { const b = el("button", "", label); b.title = `Klávesa ${i + 1}`; b.onclick = () => show(i); tabBar.append(b); });
+  tabs.forEach(([label], i) => {
+    const b = el("button", "", label);
+    if (i === 1 && qCount > 0) b.append(el("span", "tab-badge", `${qCount} [?]`));
+    b.title = `Klávesa ${i + 1}`;
+    b.onclick = () => show(i);
+    tabBar.append(b);
+  });
   const copyBtn = el("button", "copy-btn", "Kopírovat");
   copyBtn.title = "Zkopírovat text aktivní záložky";
   copyBtn.onclick = () => copyText(tabs[activeTab][1] || "", copyBtn);
@@ -266,9 +288,13 @@ function renderDetail(r) {
   right.append(tabBar, textBox);
   const pv = photoViewer(r);
   const split = el("div", "split"); split.append(pv.viewer, right); d.append(split);
-  show(a.summary_cs ? 0 : 1);
+  const savedTab = loadTab();
+  const initialTab = (savedTab !== null && Number.isInteger(savedTab) && savedTab >= 0 && savedTab < tabs.length && (tabs[savedTab][1] || !a.summary_cs))
+    ? savedTab
+    : (a.summary_cs ? 0 : 1);
+  show(initialTab, undefined, undefined, false);
   activeControls = { show, rotate: pv.rotate };
-  const showQuote = (q) => { show(1, q); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const showQuote = (q, lineNo) => { show(1, q, lineNo, false); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
 
   const facts = el("div", "facts");
   const fact = (k, v, warn) => { const f = el("div", "fact" + (warn ? " warn" : "")); f.append(el("div", "k", k), el("div", "", v || "—")); facts.append(f); };
@@ -298,7 +324,7 @@ function renderDetail(r) {
   d.append(el("h3", "", "Částky"), table(["v listině", "hodnota", "měna", "význam", "citace"],
     e.amounts.map((x) => [x.as_written + u(x), x.value, x.currency, x.meaning, x.quote]), 4, showQuote));
   d.append(el("h3", "", "Sporná místa"), table(["řádek", "Gemini", "Claude", "proč"],
-    a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), -1));
+    a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), 2, showQuote, 0));
 
   const cost = r.usage.reduce((sum, x) => sum + (x.cost_usd || 0), 0);
   d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, R otočit, 1–5 záložky`));

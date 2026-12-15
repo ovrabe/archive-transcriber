@@ -8,6 +8,9 @@ import argparse
 import json
 import os
 import sys
+import webbrowser
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
 
@@ -46,7 +49,7 @@ def load_records(output_dir: Path, inbox_dir: Path) -> list:
         if photo is not None and photo.exists():
             display_photo = _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
             # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
-            record["photo_url"] = quote(os.path.relpath(display_photo, output_dir))
+            record["photo_url"] = quote(os.path.relpath(display_photo.resolve(), output_dir.resolve()))
         else:
             record["photo_url"] = ""
     return records
@@ -67,10 +70,48 @@ def write_viewer(output_dir: Path, inbox_dir: Path) -> tuple[Path, list]:
     return page_path, records
 
 
+def _web_root_and_rel(output_dir: Path, inbox_dir: Path) -> tuple[Path, str]:
+    """Vrátí společný kořen pro lokální HTTP server a relativní cestu k prohlizec.html."""
+    out_resolved = output_dir.resolve()
+    inbox_resolved = inbox_dir.resolve()
+    root = Path(os.path.commonpath([out_resolved, inbox_resolved]))
+    page_rel = quote((out_resolved / "prohlizec.html").relative_to(root).as_posix())
+    return root, page_rel
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def serve_viewer(output_dir: Path, inbox_dir: Path, port: int = 8765, open_browser: bool = True) -> None:
+    """Spustí lokální HTTP server pro prohlížeč tak, aby fungovaly i obrázky v inbox/."""
+    root, page_rel = _web_root_and_rel(output_dir, inbox_dir)
+    handler = partial(_QuietHandler, directory=str(root))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    actual_port = server.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}/{page_rel}"
+    print(f"Webový prohlížeč běží na: {url}  (ukončíš přes Ctrl+C)", flush=True)
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
 def main(argv: list = None) -> int:
     parser = argparse.ArgumentParser(description="Vygeneruje prohlížeč výsledků hotovo/prohlizec.html.")
     parser.add_argument("--inbox", type=Path, default=PROJECT_DIR / "inbox", help="složka s fotkami")
     parser.add_argument("--vystup", type=Path, default=PROJECT_DIR / "hotovo", help="složka s výsledky .json")
+    parser.add_argument("--web", action="store_true", help="spustí lokální webový server a otevře prohlížeč")
+    parser.add_argument("--port", type=int, default=8765, help="port pro --web (výchozí 8765, 0 = automatický)")
+    parser.add_argument("--neotvirej", action="store_true", help="u --web jen vypíše URL a neotevře okno prohlížeče")
     args = parser.parse_args(argv)
 
     if not args.vystup.is_dir():
@@ -80,6 +121,8 @@ def main(argv: list = None) -> int:
     missing_photos = sum(1 for record in records if not record["photo_url"])
     print(f"✓ {page_path} ({len(records)} stran)"
           + (f", u {missing_photos} chybí fotka v {args.inbox.name}/" if missing_photos else ""))
+    if args.web:
+        serve_viewer(args.vystup, args.inbox, port=args.port, open_browser=not args.neotvirej)
     return 0
 
 
