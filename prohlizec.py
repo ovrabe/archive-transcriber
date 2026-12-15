@@ -1,24 +1,32 @@
 """Prohlížeč výsledků: ze všech .json v hotovo/ vygeneruje jednu stránku hotovo/prohlizec.html.
 
 Stránka se otevře dvojklikem v prohlížeči, funguje bez internetu a nic nikam neposílá.
+V režimu --web spustí lokální HTTP server s JSON API nad databází korpus.db (fulltext, síť vztahů, časová osa, aliasy).
 Fotky do ní nekopírujeme, jen na ně odkazuje (relativní cestou do inbox/).
-Spuštění:  python prohlizec.py
+Spuštění:  python prohlizec.py [--web]
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
 import sys
+import threading
 import webbrowser
+from contextlib import nullcontext
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
+import korpus
 import modely
 import rejstrik
 
 PROJECT_DIR = Path(__file__).parent
 TEMPLATE_PATH = PROJECT_DIR / "sablony" / "prohlizec.html"
+GRAPH_LIB_PATH = PROJECT_DIR / "sablony" / "graph_lib.js"
+MAX_API_BODY_BYTES = 65536
 
 
 def _heic_preview(photo: Path, output_dir: Path) -> Path:
@@ -60,7 +68,12 @@ def render_page(records: list) -> str:
     # Text listiny by mohl obsahovat "</script>" nebo "<!--" a rozbít blok s daty. Znak < se v JSONu
     # vyskytuje jen uvnitř textů, takže ho můžeme všude zapsat jako \u003c – JSON to přečte stejně.
     data = data.replace("<", "\\u003c")
-    return TEMPLATE_PATH.read_text(encoding="utf-8").replace("__DATA__", data)
+    graph_lib = GRAPH_LIB_PATH.read_text(encoding="utf-8")
+    return (
+        TEMPLATE_PATH.read_text(encoding="utf-8")
+        .replace("/*__GRAPH_LIB__*/", graph_lib)
+        .replace("__DATA__", data)
+    )
 
 
 def write_viewer(output_dir: Path, inbox_dir: Path) -> tuple[Path, list]:
@@ -79,18 +92,173 @@ def _web_root_and_rel(output_dir: Path, inbox_dir: Path) -> tuple[Path, str]:
     return root, page_rel
 
 
+def _parse_int_param(params: dict, name: str, default: int | None = None) -> int | None:
+    raw = (params.get(name) or [""])[0].strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Neplatný číselný parametr '{name}': {raw}") from exc
+
+
+def _parse_csv_param(params: dict, name: str) -> tuple[str, ...] | None:
+    raw = (params.get(name) or [""])[0].strip()
+    if not raw:
+        return None
+    values = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return values or None
+
+
 class _QuietHandler(SimpleHTTPRequestHandler):
+    def __init__(
+        self,
+        *args,
+        output_dir: Path | None = None,
+        db_path: Path | None = None,
+        db_lock: threading.Lock | None = None,
+        **kwargs,
+    ):
+        self.output_dir = output_dir
+        self.db_path = db_path
+        self.db_lock = db_lock
+        super().__init__(*args, **kwargs)
+
     def log_message(self, format, *args):
         pass
 
+    def _send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
-def serve_viewer(output_dir: Path, inbox_dir: Path, port: int = 8765, open_browser: bool = True) -> None:
-    """Spustí lokální HTTP server pro prohlížeč tak, aby fungovaly i obrázky v inbox/."""
+    def do_GET(self):
+        parsed = urlsplit(self.path)
+        if not parsed.path.startswith("/api/"):
+            super().do_GET()
+            return
+        if self.output_dir is None or self.db_path is None:
+            self._send_json(503, {"error": "Korpusové API není inicializované."})
+            return
+
+        params = parse_qs(parsed.query)
+        try:
+            if parsed.path == "/api/search":
+                payload = korpus.search_corpus(
+                    self.db_path,
+                    query=(params.get("q") or [""])[0],
+                    lang=(params.get("lang") or [""])[0],
+                    doc_type=(params.get("type") or [""])[0],
+                    year_from=_parse_int_param(params, "year_from"),
+                    year_to=_parse_int_param(params, "year_to"),
+                    limit=_parse_int_param(params, "limit", 100) or 100,
+                )
+                self._send_json(200, payload)
+            elif parsed.path == "/api/graph":
+                payload = korpus.get_graph(
+                    self.db_path,
+                    lang=(params.get("lang") or [""])[0],
+                    year_from=_parse_int_param(params, "year_from"),
+                    year_to=_parse_int_param(params, "year_to"),
+                    types=_parse_csv_param(params, "types"),
+                    relations=_parse_csv_param(params, "relations"),
+                    min_weight=_parse_int_param(params, "min_weight", 1) or 1,
+                    query=(params.get("q") or [""])[0],
+                    limit_edges=_parse_int_param(params, "limit_edges", 300) or 300,
+                )
+                self._send_json(200, payload)
+            elif parsed.path == "/api/timeline":
+                payload = korpus.get_timeline(
+                    self.db_path,
+                    lang=(params.get("lang") or [""])[0],
+                    year_from=_parse_int_param(params, "year_from"),
+                    year_to=_parse_int_param(params, "year_to"),
+                    currency=(params.get("currency") or [""])[0],
+                )
+                self._send_json(200, payload)
+            elif parsed.path == "/api/aliases":
+                aliases = korpus.load_aliases(self.output_dir)
+                self._send_json(200, {t: aliases[t] for t in korpus.ENTITY_TYPES})
+            else:
+                self._send_json(404, {"error": "Neznámý endpoint."})
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+
+    def do_POST(self):
+        parsed = urlsplit(self.path)
+        if parsed.path != "/api/alias":
+            self._send_json(404, {"error": "Neznámý endpoint."})
+            return
+        if self.output_dir is None or self.db_path is None:
+            self._send_json(503, {"error": "Korpusové API není inicializované."})
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json(400, {"error": "Neplatná hlavička Content-Length."})
+            return
+        if length <= 0 or length > MAX_API_BODY_BYTES:
+            self._send_json(400, {"error": "Neplatná velikost požadavku."})
+            return
+
+        try:
+            raw_body = self.rfile.read(length).decode("utf-8")
+            body = json.loads(raw_body)
+            if not isinstance(body, dict):
+                raise ValueError("Tělo požadavku musí být JSON objekt.")
+            entity_type = str(body.get("entity_type") or body.get("type") or "")
+            sources = body.get("sources")
+            if sources is None and "source" in body:
+                sources = [body["source"]]
+            if not isinstance(sources, list):
+                raise ValueError("Pole 'sources' musí být seznam názvů.")
+            target = str(body.get("target") or "")
+
+            lock_ctx = self.db_lock if self.db_lock is not None else nullcontext()
+            with lock_ctx:
+                result = korpus.add_alias(
+                    self.output_dir,
+                    entity_type=entity_type,
+                    sources=[str(s) for s in sources],
+                    target=target,
+                    db_path=self.db_path,
+                )
+            self._send_json(200, result)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            self._send_json(400, {"error": f"Neplatný JSON: {exc}"})
+        except (ValueError, TypeError) as exc:
+            self._send_json(400, {"error": str(exc)})
+
+
+def create_web_server(output_dir: Path, inbox_dir: Path, port: int = 8765) -> tuple[ThreadingHTTPServer, str]:
+    """Sestaví korpus.db a vytvoří lokální HTTP server s JSON API."""
+    out_resolved = output_dir.resolve()
+    db_path = out_resolved / korpus.DB_FILENAME
+    korpus.build_corpus(out_resolved, db_path=db_path)
+
     root, page_rel = _web_root_and_rel(output_dir, inbox_dir)
-    handler = partial(_QuietHandler, directory=str(root))
+    db_lock = threading.Lock()
+    handler = partial(
+        _QuietHandler,
+        directory=str(root),
+        output_dir=out_resolved,
+        db_path=db_path,
+        db_lock=db_lock,
+    )
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     actual_port = server.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/{page_rel}"
+    return server, url
+
+
+def serve_viewer(output_dir: Path, inbox_dir: Path, port: int = 8765, open_browser: bool = True) -> None:
+    """Spustí lokální HTTP server pro prohlížeč tak, aby fungovaly i obrázky v inbox/ a JSON API."""
+    server, url = create_web_server(output_dir, inbox_dir, port=port)
     print(f"Webový prohlížeč běží na: {url}  (ukončíš přes Ctrl+C)", flush=True)
     if open_browser:
         try:

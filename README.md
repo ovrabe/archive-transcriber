@@ -44,6 +44,22 @@ Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se vše
 
 Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py`, `python prohlizec.py --web` pro spuštění jako lokální webovka v prohlížeči, `python export_md.py` pro obnovení `.md` souborů, nebo `python export_docx.py` pro export do Wordu `.docx`).
 
+### Korpusová databáze, síť vztahů a časová osa
+
+Ze všech zpracovaných `hotovo/*.json` lze jedním příkazem sestavit lokální SQLite databázi `hotovo/korpus.db` (s FTS5 fulltextem bez diakritiky, tabulkami entit, dat, částek a hran vztahů):
+
+```bash
+python korpus.py               # sestaví / přestaví hotovo/korpus.db
+python prohlizec.py --web      # spustí lokální webové rozhraní s API nad korpus.db
+```
+
+Webové rozhraní `--web` nabízí tři pohledy:
+- **Listiny** – čtení přepisů vedle fotky + FTS5 fulltextové vyhledávání bez diakritiky.
+- **Síť vztahů** – interaktivní graf osob, míst a institucí s filtrem letopočtu, jazyka a typu vztahu, rozkliknutím hrany na konkrétní listiny s citací a možností sloučit duplicitní varianty jmen do `hotovo/aliasy.json` (např. *Cardinal Dietrichstein* → *František z Ditrichštejna*).
+- **Časová osa & částky** – chronologický přehled dat vydání i zmíněných dat a souhrny částek podle měny, osoby a místa.
+
+Slovník `hotovo/aliasy.json` lze upravovat přímo z webu (tlačítko sloučení v síti vztahů) nebo ručně jako JSON (`{"person": {"staré jméno": "sjednocené jméno"}, "place": {...}, "organization": {...}}`); při dalším spuštění `python korpus.py` se aliasy automaticky promítnou do databáze.
+
 Pro větší dávky (Gemini i Claude Batch API, sleva ~50 %) slouží dávkový běh:
 
 ```bash

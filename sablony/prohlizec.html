@@ -6,23 +6,38 @@
 <title>Archivní listiny</title>
 <style>
   :root { --paper: #faf7f1; --card: #ffffff; --ink: #2b2620; --muted: #7a7066; --line: #e6dfd3;
-          --accent: #8a5a2b; --accent-bg: #f3e8da; --warn: #9a6a00; --warn-bg: #fbf1d9; --ok: #3d6b35; }
+          --accent: #8a5a2b; --accent-bg: #f3e8da; --warn: #9a6a00; --warn-bg: #fbf1d9; --ok: #3d6b35; --org: #3b5b7c; --danger: #a93226; }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
-  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
-  header h1 { font: 500 19px/1 Georgia, serif; margin: 0 12px 0 0; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 10; }
+  header h1 { font: 500 19px/1 Georgia, serif; margin: 0 6px 0 0; }
+  .view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--paper); }
+  .view-switch button { border: 0; border-radius: 0; background: transparent; padding: 6px 12px; color: var(--muted); font-weight: 500; }
+  .view-switch button.on { background: var(--accent); color: #fff; }
+  .doc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 auto; }
   header .count { color: var(--muted); font-size: 13px; margin-right: auto; }
   input, select, button { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); padding: 6px 9px; }
   input[type=search] { flex: 1 1 200px; max-width: 260px; min-width: 140px; }
+  input[type=number] { width: 84px; }
   button { cursor: pointer; } button:hover { border-color: var(--accent); }
-  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 59px); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { opacity: 0.92; }
+  button.small { padding: 3px 8px; font-size: 12.5px; }
+  .hidden { display: none !important; }
+
+  /* Pohled Listiny */
+  main#view-docs { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 59px); }
   #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--card); }
   .item { padding: 11px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .item:hover { background: #fcfaf6; } .item.active { background: var(--accent-bg); }
   .item .date { font-weight: 500; } .item .type { color: var(--muted); font-size: 13px; }
+  .item .snippet { color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.35; }
   .badges { margin-top: 4px; display: flex; gap: 5px; flex-wrap: wrap; }
-  .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #f0ece4; color: var(--muted); }
+  .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #f0ece4; color: var(--muted); display: inline-block; }
   .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.person { background: #f3e8da; color: var(--accent); }
+  .badge.place { background: #e4efe2; color: var(--ok); }
+  .badge.organization { background: #e4ebf2; color: var(--org); }
   #detail { overflow-y: auto; padding: 20px 24px 60px; }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
   h2 { font: 500 22px/1.3 Georgia, serif; margin: 0 0 4px; } h3 { font-size: 15px; margin: 26px 0 8px; }
@@ -52,15 +67,50 @@
   table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
   th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
-  td.quote { font-family: Georgia, serif; color: var(--accent); cursor: pointer; } td.quote:hover { text-decoration: underline; }
+  td.quote, .link-btn { font-family: Georgia, serif; color: var(--accent); cursor: pointer; }
+  td.quote:hover, .link-btn:hover { text-decoration: underline; }
   .none { color: var(--muted); font-size: 14px; }
   footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+
+  /* Pohled Síť vztahů */
+  section#view-graph { display: flex; flex-direction: column; height: calc(100vh - 59px); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: #fdfbf7; }
+  .toolbar label.chk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--line); }
+  .toolbar .stats { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .graph-body { display: grid; grid-template-columns: minmax(0, 1fr) 390px; flex: 1 1 auto; min-height: 0; }
+  .graph-stage { position: relative; background: radial-gradient(circle at center, #fffdf9 0%, #f5efe4 100%); min-height: 360px; overflow: hidden; }
+  #graph-canvas-wrap { width: 100%; height: 100%; }
+  .graph-legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,0.92); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  #graph-panel { overflow-y: auto; border-left: 1px solid var(--line); background: var(--card); padding: 16px 18px 40px; }
+  .panel-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: var(--paper); }
+  .panel-card.merge { border-color: #d99b8f; background: #fdf4f2; }
+  .panel-card h4 { margin: 0 0 8px; font-size: 14px; }
+  .doc-ref { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; margin-bottom: 8px; }
+  .doc-ref .meta { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .doc-ref .q { font-family: Georgia, serif; font-size: 13.5px; color: var(--accent); margin: 4px 0; }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .pill { font-size: 12.5px; padding: 3px 9px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  .pill:hover { border-color: var(--accent); }
+  .msg-ok { color: var(--ok); font-size: 13px; margin-top: 6px; }
+  .msg-err { color: var(--danger); font-size: 13px; margin-top: 6px; }
+
+  /* Pohled Časová osa & částky */
+  section#view-timeline { padding: 16px 24px 60px; max-width: 1320px; margin: 0 auto; }
+  .timeline-chart-box { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0 20px; overflow-x: auto; }
+  .summary-tabs { display: flex; gap: 6px; margin: 10px 0 12px; flex-wrap: wrap; }
+  .summary-tabs button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--ink); font-weight: 500; }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+
   @media (max-width: 1000px) {
     header { gap: 8px; padding: 10px 14px; }
     header select { flex: 1 1 130px; }
-    main { grid-template-columns: 1fr; height: auto; }
+    main#view-docs { grid-template-columns: 1fr; height: auto; }
     #list { max-height: 260px; }
-    .split { grid-template-columns: 1fr; }
+    .split, .graph-body, .grid-2 { grid-template-columns: 1fr; }
+    .graph-stage { height: 420px; }
+    section#view-graph { height: auto; }
     .viewer { height: 360px; }
     .text { height: auto; max-height: 420px; }
   }
@@ -68,39 +118,148 @@
 </head>
 <body>
 <header>
-  <h1>Archivní listiny</h1><span class="count" id="count"></span>
-  <input type="search" id="q" placeholder="Hledat jméno, místo, slovo…">
-  <select id="f-lang"></select><select id="f-type"></select><select id="f-year"></select>
-  <select id="f-flag">
-    <option value="">Vše</option><option value="disputed">Se spornými místy</option>
-    <option value="photo">Fotku je třeba dofotit</option>
-  </select>
+  <h1>Archivní listiny</h1>
+  <div class="view-switch" role="tablist">
+    <button id="nav-docs" class="on" type="button">Listiny</button>
+    <button id="nav-graph" type="button">Síť vztahů</button>
+    <button id="nav-timeline" type="button">Časová osa &amp; částky</button>
+  </div>
+  <span class="count" id="count"></span>
+  <div id="doc-filters" class="doc-filters">
+    <input type="search" id="q" placeholder="Hledat jméno, místo, slovo…">
+    <select id="f-lang"></select><select id="f-type"></select><select id="f-year"></select>
+    <select id="f-flag">
+      <option value="">Vše</option><option value="disputed">Se spornými místy</option>
+      <option value="photo">Fotku je třeba dofotit</option>
+    </select>
+  </div>
 </header>
-<main><nav id="list"></nav><section id="detail"><div class="empty">Vyberte stranu vlevo.</div></section></main>
+
+<main id="view-docs">
+  <nav id="list"></nav>
+  <section id="detail"><div class="empty">Vyberte stranu vlevo.</div></section>
+</main>
+
+<section id="view-graph" class="hidden">
+  <div class="toolbar">
+    <input type="search" id="g-q" placeholder="Filtrovat uzel…" style="max-width:190px">
+    <select id="g-lang"></select>
+    <label class="chk">Od <input type="number" id="g-year-from" placeholder="rok"></label>
+    <label class="chk">Do <input type="number" id="g-year-to" placeholder="rok"></label>
+    <div class="sep"></div>
+    <label class="chk"><input type="checkbox" class="g-type" value="person" checked> Osoby</label>
+    <label class="chk"><input type="checkbox" class="g-type" value="place" checked> Místa</label>
+    <label class="chk"><input type="checkbox" class="g-type" value="organization" checked> Instituce</label>
+    <div class="sep"></div>
+    <label class="chk"><input type="checkbox" class="g-rel" value="pisatel_adresat" checked> Pisatel → adresát</label>
+    <label class="chk"><input type="checkbox" class="g-rel" value="misto_vydani" checked> Místo vydání</label>
+    <label class="chk"><input type="checkbox" class="g-rel" value="ko_vyskyt" checked> Ko-výskyt</label>
+    <div class="sep"></div>
+    <button type="button" id="g-zoom-in" class="small" title="Přiblížit">+</button>
+    <button type="button" id="g-zoom-out" class="small" title="Oddálit">−</button>
+    <button type="button" id="g-fit" class="small">Přizpůsobit</button>
+    <span class="stats" id="g-stats"></span>
+  </div>
+  <div class="graph-body">
+    <div class="graph-stage">
+      <div id="graph-canvas-wrap"></div>
+      <div class="graph-legend">
+        <span><i class="dot" style="background:#8a5a2b"></i>Osoba</span>
+        <span><i class="dot" style="background:#3d6b35"></i>Místo</span>
+        <span><i class="dot" style="background:#3b5b7c"></i>Instituce</span>
+        <span>Plná čára = přímá role · Přerušovaná = ko-výskyt · Shift+klik = vybrat ke sloučení</span>
+      </div>
+    </div>
+    <aside id="graph-panel"></aside>
+  </div>
+</section>
+
+<section id="view-timeline" class="hidden">
+  <div class="toolbar" style="border:1px solid var(--line);border-radius:8px;margin-bottom:14px;">
+    <select id="t-lang"></select>
+    <label class="chk">Od <input type="number" id="t-year-from" placeholder="rok"></label>
+    <label class="chk">Do <input type="number" id="t-year-to" placeholder="rok"></label>
+    <select id="t-currency"></select>
+    <select id="t-kind">
+      <option value="">Všechna data</option>
+      <option value="document_date">Jen data vydání</option>
+      <option value="mentioned">Jen zmíněná data</option>
+    </select>
+    <button type="button" id="t-reset" class="small">Zrušit filtry</button>
+    <span class="stats" id="t-stats"></span>
+  </div>
+  <div class="timeline-chart-box">
+    <h3 style="margin-top:0">Rozložení dat v čase</h3>
+    <div id="t-chart"></div>
+  </div>
+  <h3>Chronologická časová osa událostí</h3>
+  <div id="t-events"></div>
+  <h3>Přehled částek</h3>
+  <div class="summary-tabs">
+    <button type="button" class="on" data-sum="by_currency">Podle měny</button>
+    <button type="button" data-sum="by_person">Podle osoby</button>
+    <button type="button" data-sum="by_place">Podle místa</button>
+  </div>
+  <div id="t-summary" style="margin-bottom:18px;"></div>
+  <h3>Všechny zaznamenané částky</h3>
+  <div id="t-amounts"></div>
+</section>
+
 <script id="data" type="application/json">__DATA__</script>
 <script>
+/*__GRAPH_LIB__*/
 const records = JSON.parse(document.getElementById("data").textContent);
+const IS_WEB = location.protocol === "http:" || location.protocol === "https:";
 const $ = (id) => document.getElementById(id);
 // Hledání bez ohledu na diakritiku a velikost písmen: "zeelandre" najde i "Zeelandre", "cerveny" i "červený".
-const fold = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const fold = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const year = (r) => (r.entities.document_date.normalized || "").slice(0, 4);
 const needsPhoto = (r) => r.analysis.photo_quality.readability !== "dobrá" || r.analysis.photo_quality.issues.includes("uříznutý text");
 const title = (r) => r.entities.document_date.as_written ? `${r.entities.document_date.as_written}` : "bez data";
 const author = (r) => (r.entities.persons.find((p) => p.role === "pisatel") || {}).name_as_written || "";
+const recordByImage = new Map(records.map((r) => [r.image, r]));
 records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
 
-function fillSelect(id, label, values) {
+function fillSelect(id, label, values, onChange) {
   const select = $(id);
+  select.replaceChildren();
   select.append(new Option(label, ""));
   [...new Set(values.filter(Boolean))].sort().forEach((v) => select.append(new Option(v, v)));
-  select.onchange = renderList;
+  if (onChange) select.onchange = onChange;
 }
-fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language));
-fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type));
-fillSelect("f-year", "Rok: vše", records.map(year));
+
+let activeView = "docs";
+let ftsMatches = null; // Map(image -> searchResult) při aktivním FTS5 hledání
+let searchTimer = null;
+
+fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), renderList);
+fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
+fillSelect("f-year", "Rok: vše", records.map(year), renderList);
 $("f-flag").onchange = renderList;
-$("q").oninput = renderList;
+$("q").oninput = () => {
+  if (!IS_WEB) { renderList(); return; }
+  clearTimeout(searchTimer);
+  const qVal = $("q").value.trim();
+  if (!qVal) { ftsMatches = null; renderList(); return; }
+  searchTimer = setTimeout(runWebSearch, 160);
+};
+
+async function runWebSearch() {
+  const qVal = $("q").value.trim();
+  if (!qVal) { ftsMatches = null; renderList(); return; }
+  try {
+    const params = new URLSearchParams({ q: qVal, limit: "500" });
+    const res = await fetch(`/api/search?${params.toString()}`);
+    if (!res.ok) throw new Error("search failed");
+    const payload = await res.json();
+    ftsMatches = new Map((payload.results || []).map((item, idx) => [item.image, { ...item, _rank: idx }]));
+  } catch {
+    ftsMatches = null;
+  }
+  renderList();
+}
 
 let current = null;
 let activeControls = null;
@@ -118,9 +277,10 @@ const saveRotation = (r, deg) => {
 };
 
 function visible() {
+  const useFts = IS_WEB && $("q").value.trim() && ftsMatches !== null;
   const words = fold($("q").value).split(/\s+/).filter(Boolean);
   return records.filter((r) =>
-    words.every((w) => r._search.includes(w)) &&
+    (useFts ? ftsMatches.has(r.image) : words.every((w) => r._search.includes(w))) &&
     (!$("f-lang").value || r.analysis.language === $("f-lang").value) &&
     (!$("f-type").value || r.analysis.document_type === $("f-type").value) &&
     (!$("f-year").value || year(r) === $("f-year").value) &&
@@ -128,15 +288,30 @@ function visible() {
     ($("f-flag").value !== "photo" || needsPhoto(r)));
 }
 
-// Chronologicky; strany bez data na konec.
-const sorted = (list) => list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
+// Chronologicky (při FTS hledání podle relevance); strany bez data na konec.
+const sorted = (list) => {
+  if (IS_WEB && $("q").value.trim() && ftsMatches !== null) {
+    return list.sort((a, b) => (ftsMatches.get(a.image)?._rank ?? 9999) - (ftsMatches.get(b.image)?._rank ?? 9999));
+  }
+  return list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
+};
 
-function selectRecord(r) {
+function selectRecord(r, quoteToShow) {
   current = r;
   renderList();
   renderDetail(r);
   const active = $("#list .item.active");
   if (active) active.scrollIntoView({ block: "nearest" });
+  if (quoteToShow && activeControls) {
+    activeControls.show(1, quoteToShow, null, false);
+  }
+}
+
+function openDocumentFromOtherView(imageName, quoteToShow) {
+  const rec = recordByImage.get(imageName);
+  if (!rec) return;
+  switchView("docs");
+  selectRecord(rec, quoteToShow);
 }
 
 function renderList() {
@@ -147,6 +322,10 @@ function renderList() {
   shown.forEach((r) => {
     const item = el("div", "item" + (r === current ? " active" : ""));
     item.append(el("div", "date", title(r)), el("div", "type", [r.analysis.document_type, author(r)].filter(Boolean).join(" · ")));
+    const ftsHit = ftsMatches && ftsMatches.get(r.image);
+    if (ftsHit && ftsHit.snippet && $("q").value.trim()) {
+      item.append(el("div", "snippet", ftsHit.snippet));
+    }
     const badges = el("div", "badges");
     badges.append(el("span", "badge", r.analysis.language));
     if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
@@ -240,14 +419,14 @@ function table(headers, rows, quoteColumn, onQuote, lineColumn) {
   if (!rows.length) return el("div", "none", "žádné");
   const t = el("table"); const head = el("tr");
   headers.forEach((h) => head.append(el("th", "", h))); t.append(head);
-  rows.forEach((row) => {
+  rows.forEach((row, rowIdx) => {
     const tr = el("tr");
     row.forEach((cell, i) => {
       const clickable = i === quoteColumn && (cell || (lineColumn != null && row[lineColumn]));
       const td = el("td", clickable ? "quote" : "", cell === "" || cell == null ? "—" : String(cell));
       if (clickable) {
         td.title = "Ukázat v přepisu";
-        td.onclick = () => onQuote(cell, lineColumn != null ? row[lineColumn] : null);
+        td.onclick = () => onQuote(cell, lineColumn != null ? row[lineColumn] : null, rowIdx);
       }
       tr.append(td);
     });
@@ -330,7 +509,714 @@ function renderDetail(r) {
   d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, R otočit, 1–5 záložky`));
 }
 
+// ---------- Síť vztahů ----------
+const TYPE_LABELS = { person: "Osoba", place: "Místo", organization: "Instituce", document: "Listina" };
+const REL_LABELS = { pisatel_adresat: "pisatel → adresát", misto_vydani: "místo vydání", ko_vyskyt: "společný výskyt" };
+let graphInstance = null;
+let graphData = { nodes: [], edges: [], meta: {} };
+let graphSelection = null; // { kind: "node"|"edge", item }
+let mergeNodes = []; // [{ id, label, entity_type }]
+let mergeStatus = null; // { ok: bool, text: string }
+
+function buildLocalGraphFallback(params) {
+  const types = new Set(params.types);
+  const rels = new Set(params.relations);
+  const qFold = fold(params.query || "");
+  const nodesMap = new Map();
+  const edgesMap = new Map();
+
+  const addNode = (etype, label, raw, role, doc, quote) => {
+    const name = clean(label || raw);
+    const nf = fold(name);
+    if (!name || !nf || !types.has(etype)) return null;
+    const id = `${etype}:${nf}`;
+    let node = nodesMap.get(id);
+    if (!node) {
+      node = { id, label: name, entity_type: etype, normalized_folded: nf, doc_count: 0, mention_count: 0, roles: [], variants: [], documents: [], _seen: new Set() };
+      nodesMap.set(id, node);
+    }
+    node.mention_count += 1;
+    if (role && !node.roles.includes(role)) node.roles.push(role);
+    if (raw && !node.variants.includes(raw)) node.variants.push(raw);
+    if (!node.variants.includes(name)) node.variants.push(name);
+    if (!node._seen.has(doc.image)) {
+      node._seen.add(doc.image);
+      node.doc_count += 1;
+      node.documents.push({
+        image: doc.image,
+        doc_date_raw: doc.entities.document_date.as_written || "",
+        doc_date_iso: doc.entities.document_date.normalized || "",
+        language: doc.analysis.language || "",
+        document_type: doc.analysis.document_type || "",
+        summary_cs: doc.analysis.summary_cs || "",
+        role: role || "",
+        quote: quote || "",
+      });
+    }
+    return node;
+  };
+
+  const addEdge = (src, dst, rel, doc, quote) => {
+    if (!src || !dst || !rels.has(rel)) return;
+    const ekey = `${src.id}|${rel}|${dst.id}`;
+    let edge = edgesMap.get(ekey);
+    if (!edge) {
+      edge = {
+        id: ekey, source: src.id, target: dst.id,
+        source_label: src.label, target_label: dst.label,
+        source_type: src.entity_type, target_type: dst.entity_type,
+        relation: rel, relation_label: REL_LABELS[rel] || rel,
+        directed: rel !== "ko_vyskyt", weight: 0, documents: [], _seen: new Set(),
+      };
+      edgesMap.set(ekey, edge);
+    }
+    if (!edge._seen.has(doc.image)) {
+      edge._seen.add(doc.image);
+      edge.weight += 1;
+      edge.documents.push({
+        image: doc.image,
+        doc_date_raw: doc.entities.document_date.as_written || "",
+        doc_date_iso: doc.entities.document_date.normalized || "",
+        language: doc.analysis.language || "",
+        document_type: doc.analysis.document_type || "",
+        summary_cs: doc.analysis.summary_cs || "",
+        quote: quote || "",
+      });
+    }
+  };
+
+  records.forEach((doc) => {
+    const docY = Number((doc.entities.document_date.normalized || "").slice(0, 4)) || null;
+    if (params.lang && doc.analysis.language !== params.lang) return;
+    if (params.year_from != null && (!docY || docY < params.year_from)) return;
+    if (params.year_to != null && (!docY || docY > params.year_to)) return;
+
+    const e = doc.entities;
+    const docNodes = new Map();
+    const writers = [];
+    const recipients = [];
+    const poi = e.place_of_issue || {};
+    const poiNode = addNode("place", poi.name_modern || poi.name_as_written, poi.name_as_written, "místo vydání", doc, poi.quote);
+    if (poiNode) docNodes.set(poiNode.id, { node: poiNode, quote: poi.quote || "" });
+    (e.places || []).forEach((p) => {
+      const n = addNode("place", p.name_modern || p.name_as_written, p.name_as_written, p.role || "zmíněné", doc, p.quote);
+      if (n && !docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: p.quote || "" });
+    });
+    (e.persons || []).forEach((p) => {
+      const n = addNode("person", p.name_normalized || p.name_as_written, p.name_as_written, p.role || "zmíněný", doc, p.quote);
+      if (!n) return;
+      if (!docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: p.quote || "" });
+      if (p.role === "pisatel") writers.push({ node: n, quote: p.quote || "" });
+      if (p.role === "adresát") recipients.push({ node: n, quote: p.quote || "" });
+    });
+    (e.organizations || []).forEach((o) => {
+      const n = addNode("organization", o.name_normalized || o.name_as_written, o.name_as_written, "zmíněná", doc, o.quote);
+      if (n && !docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: o.quote || "" });
+    });
+
+    const directPairs = new Set();
+    writers.forEach((w) => {
+      recipients.forEach((rec) => {
+        if (w.node.id === rec.node.id) return;
+        addEdge(w.node, rec.node, "pisatel_adresat", doc, [w.quote, rec.quote].filter(Boolean).join(" | "));
+        directPairs.add([w.node.id, rec.node.id].sort().join("|"));
+      });
+      if (poiNode) {
+        addEdge(w.node, poiNode, "misto_vydani", doc, [w.quote, poi.quote].filter(Boolean).join(" | "));
+        directPairs.add([w.node.id, poiNode.id].sort().join("|"));
+      }
+    });
+    const list = [...docNodes.values()];
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i], b = list[j];
+        const pairKey = [a.node.id, b.node.id].sort().join("|");
+        if (directPairs.has(pairKey)) continue;
+        const [s, t] = a.node.id <= b.node.id ? [a, b] : [b, a];
+        addEdge(s.node, t.node, "ko_vyskyt", doc, [s.quote, t.quote].filter(Boolean).join(" | "));
+      }
+    }
+  });
+
+  let edges = [...edgesMap.values()];
+  let nodes = [...nodesMap.values()];
+  if (qFold) {
+    const matched = new Set(nodes.filter((n) => fold(n.label).includes(qFold) || n.variants.some((v) => fold(v).includes(qFold))).map((n) => n.id));
+    const keep = new Set(matched);
+    edges.forEach((e) => { if (matched.has(e.source) || matched.has(e.target)) { keep.add(e.source); keep.add(e.target); } });
+    nodes = nodes.filter((n) => keep.has(n.id));
+    edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
+  }
+  return { nodes, edges, meta: { languages: [...new Set(records.map((r) => r.analysis.language).filter(Boolean))].sort(), aliases_count: 0 } };
+}
+
+function initGraphView() {
+  fillSelect("g-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadGraph);
+  ["g-q", "g-year-from", "g-year-to"].forEach((id) => {
+    $(id).oninput = () => { clearTimeout(initGraphView._t); initGraphView._t = setTimeout(loadGraph, 180); };
+  });
+  document.querySelectorAll(".g-type, .g-rel").forEach((chk) => { chk.onchange = loadGraph; });
+  $("g-zoom-in").onclick = () => graphInstance && graphInstance.zoomBy(1.25);
+  $("g-zoom-out").onclick = () => graphInstance && graphInstance.zoomBy(1 / 1.25);
+  $("g-fit").onclick = () => graphInstance && graphInstance.fitView();
+
+  graphInstance = new window.ArchivGraph($("graph-canvas-wrap"), {
+    onSelectNode: (node) => { graphSelection = { kind: "node", item: node }; renderGraphPanel(); },
+    onSelectEdge: (edge) => { graphSelection = { kind: "edge", item: edge }; renderGraphPanel(); },
+    onToggleMerge: (node) => toggleMergeNode(node),
+    onClearSelection: () => { graphSelection = null; renderGraphPanel(); },
+  });
+}
+
+function toggleMergeNode(node) {
+  if (!node || !["person", "place", "organization"].includes(node.entity_type)) return;
+  const idx = mergeNodes.findIndex((n) => n.id === node.id);
+  if (idx >= 0) {
+    mergeNodes.splice(idx, 1);
+    mergeStatus = null;
+  } else {
+    if (mergeNodes.length && mergeNodes[0].entity_type !== node.entity_type) {
+      mergeStatus = { ok: false, text: "Sloučit lze jen uzly stejného typu (např. dvě osoby)." };
+      renderGraphPanel();
+      return;
+    }
+    mergeNodes.push({ id: node.id, label: node.label, entity_type: node.entity_type });
+    mergeStatus = null;
+  }
+  if (graphInstance) graphInstance.setMergeHighlight(mergeNodes.map((n) => n.id));
+  renderGraphPanel();
+}
+
+async function loadGraph() {
+  if (!graphInstance) initGraphView();
+  const types = [...document.querySelectorAll(".g-type:checked")].map((c) => c.value);
+  const relations = [...document.querySelectorAll(".g-rel:checked")].map((c) => c.value);
+  const yearFrom = $("g-year-from").value.trim();
+  const yearTo = $("g-year-to").value.trim();
+  const params = {
+    query: $("g-q").value.trim(),
+    lang: $("g-lang").value,
+    year_from: yearFrom ? Number(yearFrom) : null,
+    year_to: yearTo ? Number(yearTo) : null,
+    types: types.length ? types : ["person"],
+    relations: relations.length ? relations : ["pisatel_adresat"],
+  };
+
+  if (IS_WEB) {
+    try {
+      const qs = new URLSearchParams();
+      if (params.query) qs.set("q", params.query);
+      if (params.lang) qs.set("lang", params.lang);
+      if (params.year_from != null) qs.set("year_from", String(params.year_from));
+      if (params.year_to != null) qs.set("year_to", String(params.year_to));
+      qs.set("types", params.types.join(","));
+      qs.set("relations", params.relations.join(","));
+      const res = await fetch(`/api/graph?${qs.toString()}`);
+      if (!res.ok) throw new Error("graph api error");
+      graphData = await res.json();
+    } catch {
+      graphData = buildLocalGraphFallback(params);
+    }
+  } else {
+    graphData = buildLocalGraphFallback(params);
+  }
+
+  $("g-stats").textContent = `${graphData.nodes.length} uzlů · ${graphData.edges.length} hran` +
+    (graphData.meta?.aliases_count ? ` · ${graphData.meta.aliases_count} aliasů` : "");
+  graphInstance.setData(graphData);
+  graphInstance.setMergeHighlight(mergeNodes.map((n) => n.id));
+
+  if (graphSelection?.kind === "node") {
+    const found = graphData.nodes.find((n) => n.id === graphSelection.item.id);
+    graphSelection = found ? { kind: "node", item: found } : null;
+  } else if (graphSelection?.kind === "edge") {
+    const found = graphData.edges.find((e) => e.id === graphSelection.item.id);
+    graphSelection = found ? { kind: "edge", item: found } : null;
+  }
+  renderGraphPanel();
+}
+
+function renderMergeBox(panel) {
+  if (!mergeNodes.length && !mergeStatus) return;
+  const card = el("div", "panel-card merge");
+  card.append(el("h4", "", "Sloučit duplicitní uzly (aliasy.json)"));
+  if (!mergeNodes.length) {
+    if (mergeStatus) card.append(el("div", mergeStatus.ok ? "msg-ok" : "msg-err", mergeStatus.text));
+    panel.append(card);
+    return;
+  }
+  const pills = el("div", "pill-list");
+  mergeNodes.forEach((mn) => {
+    const p = el("button", "pill", `${mn.label} ×`);
+    p.type = "button";
+    p.title = "Odebrat z výběru ke sloučení";
+    p.onclick = () => toggleMergeNode(mn);
+    pills.append(p);
+  });
+  card.append(pills);
+
+  const row = el("div", "");
+  row.style.marginTop = "10px";
+  row.style.display = "flex";
+  row.style.gap = "6px";
+  const targetInput = el("input");
+  targetInput.type = "text";
+  targetInput.placeholder = "Sjednocený cílový název…";
+  targetInput.value = mergeNodes[0].label;
+  targetInput.style.flex = "1 1 auto";
+  const mergeBtn = el("button", "primary small", "Sloučit");
+  mergeBtn.type = "button";
+  mergeBtn.onclick = async () => {
+    const target = clean(targetInput.value);
+    if (!target) {
+      mergeStatus = { ok: false, text: "Zadejte cílový název." };
+      renderGraphPanel();
+      return;
+    }
+    const sources = mergeNodes.map((n) => n.label).filter((lbl) => fold(lbl) !== fold(target));
+    if (!sources.length) {
+      mergeStatus = { ok: false, text: "Vyberte alespoň jeden další uzel nebo změňte cílový název." };
+      renderGraphPanel();
+      return;
+    }
+    if (!IS_WEB) {
+      mergeStatus = { ok: false, text: "Uložení do aliasy.json vyžaduje spuštění přes python prohlizec.py --web." };
+      renderGraphPanel();
+      return;
+    }
+    try {
+      const entityType = mergeNodes[0].entity_type;
+      const res = await fetch("/api/alias", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity_type: entityType, sources, target }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Chyba při ukládání aliasu.");
+      mergeNodes = [];
+      mergeStatus = { ok: true, text: `Sloučeno do „${data.target}“ (${data.added.join(", ")}).` };
+      await loadGraph();
+      const targetNode = graphData.nodes.find((n) => n.id === `${entityType}:${fold(data.target)}`);
+      if (targetNode) {
+        graphInstance.selectNode(targetNode.id);
+        graphSelection = { kind: "node", item: targetNode };
+        renderGraphPanel();
+      }
+      if (timelineLoaded) loadTimeline();
+    } catch (err) {
+      mergeStatus = { ok: false, text: err.message };
+      renderGraphPanel();
+    }
+  };
+  row.append(targetInput, mergeBtn);
+  card.append(row);
+  if (mergeStatus) card.append(el("div", mergeStatus.ok ? "msg-ok" : "msg-err", mergeStatus.text));
+  panel.append(card);
+}
+
+function renderGraphPanel() {
+  const panel = $("graph-panel");
+  panel.replaceChildren();
+  renderMergeBox(panel);
+
+  if (!graphSelection) {
+    const intro = el("div", "panel-card");
+    intro.append(el("h4", "", "Inspektor sítě vztahů"));
+    intro.append(el("div", "none", "Klikněte na uzel pro zvýraznění sousedů nebo na hranu pro zobrazení konkrétních listin s citací."));
+    panel.append(intro);
+
+    if (graphData.nodes.length) {
+      panel.append(el("h3", "", "Nejvýznamnější uzly"));
+      const list = el("div", "pill-list");
+      graphData.nodes.slice(0, 20).forEach((node) => {
+        const btn = el("button", "pill", `${node.label} (${node.doc_count})`);
+        btn.type = "button";
+        btn.onclick = () => {
+          graphInstance.selectNode(node.id);
+          graphSelection = { kind: "node", item: node };
+          renderGraphPanel();
+        };
+        list.append(btn);
+      });
+      panel.append(list);
+    }
+    return;
+  }
+
+  if (graphSelection.kind === "node") {
+    const node = graphSelection.item;
+    const head = el("div", "");
+    head.append(el("span", `badge ${node.entity_type}`, TYPE_LABELS[node.entity_type] || node.entity_type));
+    const h = el("h3", "", node.label);
+    h.style.marginTop = "8px";
+    head.append(h);
+    head.append(el("div", "sub", `${node.doc_count} listin · ${node.mention_count} výskytů` + (node.roles.length ? ` · role: ${node.roles.join(", ")}` : "")));
+    if (node.variants && node.variants.length) {
+      head.append(el("div", "none", `Varianty v listinách: ${node.variants.join("; ")}`));
+    }
+
+    const actions = el("div", "");
+    actions.style.margin = "10px 0 14px";
+    const inMerge = mergeNodes.some((m) => m.id === node.id);
+    const mergePick = el("button", "small", inMerge ? "Odebrat z výběru ke sloučení" : "Vybrat ke sloučení (alias)");
+    mergePick.type = "button";
+    mergePick.onclick = () => toggleMergeNode(node);
+    actions.append(mergePick);
+    head.append(actions);
+    panel.append(head);
+
+    // Sousedé
+    const neighborIds = new Set();
+    graphData.edges.forEach((e) => {
+      if (e.source === node.id) neighborIds.add(e.target);
+      else if (e.target === node.id) neighborIds.add(e.source);
+    });
+    if (neighborIds.size) {
+      panel.append(el("h3", "", `Propojené uzly (${neighborIds.size})`));
+      const nList = el("div", "pill-list");
+      [...neighborIds].forEach((nid) => {
+        const nb = graphData.nodes.find((n) => n.id === nid);
+        if (!nb) return;
+        const b = el("button", "pill", nb.label);
+        b.type = "button";
+        b.onclick = () => {
+          graphInstance.selectNode(nb.id);
+          graphSelection = { kind: "node", item: nb };
+          renderGraphPanel();
+        };
+        nList.append(b);
+      });
+      panel.append(nList);
+    }
+
+    panel.append(el("h3", "", `Listiny (${node.documents.length})`));
+    node.documents.forEach((doc) => {
+      const box = el("div", "doc-ref");
+      box.append(el("div", "meta", `${doc.doc_date_raw || doc.doc_date_iso || "bez data"} · ${doc.document_type} · ${doc.image}`));
+      if (doc.quote) box.append(el("div", "q", `„${doc.quote}“`));
+      if (doc.summary_cs) box.append(el("div", "", doc.summary_cs));
+      const openBtn = el("button", "small", "Otevřít listinu s fotkou →");
+      openBtn.type = "button";
+      openBtn.style.marginTop = "6px";
+      openBtn.onclick = () => openDocumentFromOtherView(doc.image, doc.quote);
+      box.append(openBtn);
+      panel.append(box);
+    });
+    return;
+  }
+
+  // Vybraná hrana
+  const edge = graphSelection.item;
+  panel.append(el("span", "badge", edge.relation_label));
+  const eh = el("h3", "", `${edge.source_label} ${edge.directed ? "→" : "—"} ${edge.target_label}`);
+  eh.style.marginTop = "8px";
+  panel.append(eh);
+  panel.append(el("div", "sub", `Výskyt na ${edge.weight} listinách`));
+
+  edge.documents.forEach((doc) => {
+    const box = el("div", "doc-ref");
+    box.append(el("div", "meta", `${doc.doc_date_raw || doc.doc_date_iso || "bez data"} · ${doc.document_type} · ${doc.image}`));
+    if (doc.quote) box.append(el("div", "q", `„${doc.quote}“`));
+    if (doc.summary_cs) box.append(el("div", "", doc.summary_cs));
+    const openBtn = el("button", "small", "Otevřít listinu s fotkou →");
+    openBtn.type = "button";
+    openBtn.style.marginTop = "6px";
+    openBtn.onclick = () => openDocumentFromOtherView(doc.image, doc.quote.split(" | ")[0]);
+    box.append(openBtn);
+    panel.append(box);
+  });
+}
+
+// ---------- Časová osa & částky ----------
+let timelineData = { events: [], by_year: [], amounts: [], summary: { by_currency: [], by_person: [], by_place: [] }, meta: {} };
+let timelineLoaded = false;
+let activeSummaryTab = "by_currency";
+
+function buildLocalTimelineFallback(params) {
+  const events = [];
+  const yearMap = new Map();
+  const amounts = [];
+  const currAcc = new Map();
+  const personAcc = new Map();
+  const placeAcc = new Map();
+
+  records.forEach((r) => {
+    if (params.lang && r.analysis.language !== params.lang) return;
+    const docDate = r.entities.document_date || {};
+    const docIso = docDate.normalized || "";
+    const docYear = Number(docIso.slice(0, 4)) || null;
+    const poi = r.entities.place_of_issue?.name_modern || r.entities.place_of_issue?.name_as_written || "";
+    const persons = (r.entities.persons || []).map((p) => ({ name: p.name_normalized || p.name_as_written, role: p.role }));
+
+    const pushDate = (kind, d) => {
+      if (!d || (!d.as_written && !d.normalized)) return;
+      const y = Number((d.normalized || "").slice(0, 4)) || docYear;
+      if (params.year_from != null && (!y || y < params.year_from)) return;
+      if (params.year_to != null && (!y || y > params.year_to)) return;
+      if (y) {
+        const bucket = yearMap.get(y) || { year: y, document_dates: 0, mentioned_dates: 0, total: 0 };
+        if (kind === "document_date") bucket.document_dates += 1;
+        else bucket.mentioned_dates += 1;
+        bucket.total += 1;
+        yearMap.set(y, bucket);
+      }
+      events.push({
+        kind, as_written: d.as_written || "", normalized: d.normalized || "", year: y,
+        meaning: d.meaning || "", quote: d.quote || "", uncertain: Boolean(d.uncertain),
+        image: r.image, document_type: r.analysis.document_type || "", language: r.analysis.language || "",
+        doc_date_iso: docIso, place_of_issue: poi, summary_cs: r.analysis.summary_cs || "", persons,
+      });
+    };
+
+    pushDate("document_date", docDate);
+    (r.entities.dates_mentioned || []).forEach((dm) => pushDate("mentioned", dm));
+
+    (r.entities.amounts || []).forEach((am) => {
+      if (params.year_from != null && (!docYear || docYear < params.year_from)) return;
+      if (params.year_to != null && (!docYear || docYear > params.year_to)) return;
+      if (params.currency && fold(am.currency) !== fold(params.currency)) return;
+      const cLabel = am.currency || "(neuvedeno)";
+      const val = am.value != null ? Number(am.value) : null;
+      amounts.push({
+        as_written: am.as_written || "", value: val, currency: am.currency || "",
+        meaning: am.meaning || "", quote: am.quote || "", uncertain: Boolean(am.uncertain),
+        image: r.image, document_type: r.analysis.document_type || "", language: r.analysis.language || "",
+        doc_date_raw: docDate.as_written || "", doc_date_iso: docIso, doc_year: docYear,
+        place_of_issue: poi, persons,
+      });
+      const addSum = (map, key, extra) => {
+        const b = map.get(key) || { ...extra, count: 0, total_value: 0, has: false, docs: new Set() };
+        b.count += 1; b.docs.add(r.image);
+        if (val != null) { b.total_value += val; b.has = true; }
+        map.set(key, b);
+      };
+      addSum(currAcc, cLabel, { currency: cLabel });
+      const pNames = [...new Set(persons.map((p) => p.name).filter(Boolean))];
+      (pNames.length ? pNames : ["(neuvedeno)"]).forEach((pn) => addSum(personAcc, `${pn}||${cLabel}`, { person: pn, currency: cLabel }));
+      const plName = poi || (r.entities.places?.[0]?.name_modern || r.entities.places?.[0]?.name_as_written) || "(neuvedeno)";
+      addSum(placeAcc, `${plName}||${cLabel}`, { place: plName, currency: cLabel });
+    });
+  });
+
+  events.sort((a, b) => (a.normalized || "9999").localeCompare(b.normalized || "9999"));
+  amounts.sort((a, b) => (a.doc_date_iso || "9999").localeCompare(b.doc_date_iso || "9999"));
+  const finalize = (map) => [...map.values()].map((v) => ({ ...v, total_value: v.has ? Math.round(v.total_value * 100) / 100 : null, docs: v.docs.size }))
+    .sort((a, b) => (b.total_value || 0) - (a.total_value || 0));
+  return {
+    events,
+    by_year: [...yearMap.values()].sort((a, b) => a.year - b.year),
+    amounts,
+    summary: { by_currency: finalize(currAcc), by_person: finalize(personAcc), by_place: finalize(placeAcc) },
+    meta: { currencies: [...new Set(records.flatMap((r) => (r.entities.amounts || []).map((a) => a.currency).filter(Boolean)))].sort() },
+  };
+}
+
+function initTimelineView() {
+  fillSelect("t-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadTimeline);
+  fillSelect("t-currency", "Měna: vše", records.flatMap((r) => (r.entities.amounts || []).map((a) => a.currency)), loadTimeline);
+  ["t-year-from", "t-year-to"].forEach((id) => {
+    $(id).oninput = () => { clearTimeout(initTimelineView._t); initTimelineView._t = setTimeout(loadTimeline, 180); };
+  });
+  $("t-kind").onchange = renderTimeline;
+  $("t-reset").onclick = () => {
+    $("t-lang").value = ""; $("t-year-from").value = ""; $("t-year-to").value = "";
+    $("t-currency").value = ""; $("t-kind").value = "";
+    loadTimeline();
+  };
+  document.querySelectorAll(".summary-tabs button").forEach((btn) => {
+    btn.onclick = () => {
+      activeSummaryTab = btn.dataset.sum;
+      document.querySelectorAll(".summary-tabs button").forEach((b) => b.classList.toggle("on", b === btn));
+      renderTimelineSummary();
+    };
+  });
+}
+
+async function loadTimeline() {
+  if (!timelineLoaded) { initTimelineView(); timelineLoaded = true; }
+  const yearFrom = $("t-year-from").value.trim();
+  const yearTo = $("t-year-to").value.trim();
+  const params = {
+    lang: $("t-lang").value,
+    year_from: yearFrom ? Number(yearFrom) : null,
+    year_to: yearTo ? Number(yearTo) : null,
+    currency: $("t-currency").value,
+  };
+  if (IS_WEB) {
+    try {
+      const qs = new URLSearchParams();
+      if (params.lang) qs.set("lang", params.lang);
+      if (params.year_from != null) qs.set("year_from", String(params.year_from));
+      if (params.year_to != null) qs.set("year_to", String(params.year_to));
+      if (params.currency) qs.set("currency", params.currency);
+      const res = await fetch(`/api/timeline?${qs.toString()}`);
+      if (!res.ok) throw new Error("timeline api error");
+      timelineData = await res.json();
+    } catch {
+      timelineData = buildLocalTimelineFallback(params);
+    }
+  } else {
+    timelineData = buildLocalTimelineFallback(params);
+  }
+  renderTimeline();
+}
+
+function renderTimelineChart() {
+  const box = $("t-chart");
+  box.replaceChildren();
+  const byYear = timelineData.by_year || [];
+  if (!byYear.length) {
+    box.append(el("div", "none", "Žádná datovaná data k zobrazení."));
+    return;
+  }
+  const maxVal = Math.max(1, ...byYear.map((b) => b.total));
+  const barW = Math.max(24, Math.min(54, Math.floor(860 / byYear.length) - 8));
+  const gap = 8;
+  const padL = 28, padB = 26, padT = 18;
+  const chartH = 120;
+  const width = Math.max(360, padL + byYear.length * (barW + gap) + 20);
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(chartH + padB + padT));
+
+  byYear.forEach((b, idx) => {
+    const x = padL + idx * (barW + gap);
+    const totalH = Math.round((b.total / maxVal) * chartH);
+    const docH = Math.round((b.document_dates / maxVal) * chartH);
+    const mentH = Math.max(0, totalH - docH);
+
+    const g = document.createElementNS(svgNS, "g");
+    g.style.cursor = "pointer";
+    g.onclick = () => {
+      $("t-year-from").value = String(b.year);
+      $("t-year-to").value = String(b.year);
+      loadTimeline();
+    };
+    const titleEl = document.createElementNS(svgNS, "title");
+    titleEl.textContent = `${b.year}: ${b.document_dates} dat vydání, ${b.mentioned_dates} zmíněných dat`;
+    g.append(titleEl);
+
+    if (docH > 0) {
+      const r1 = document.createElementNS(svgNS, "rect");
+      r1.setAttribute("x", String(x)); r1.setAttribute("y", String(padT + chartH - docH));
+      r1.setAttribute("width", String(barW)); r1.setAttribute("height", String(docH));
+      r1.setAttribute("fill", "#8a5a2b"); r1.setAttribute("rx", "3");
+      g.append(r1);
+    }
+    if (mentH > 0) {
+      const r2 = document.createElementNS(svgNS, "rect");
+      r2.setAttribute("x", String(x)); r2.setAttribute("y", String(padT + chartH - totalH));
+      r2.setAttribute("width", String(barW)); r2.setAttribute("height", String(mentH));
+      r2.setAttribute("fill", "#d4b48c"); r2.setAttribute("rx", "3");
+      g.append(r2);
+    }
+    const valTxt = document.createElementNS(svgNS, "text");
+    valTxt.setAttribute("x", String(x + barW / 2)); valTxt.setAttribute("y", String(padT + chartH - totalH - 4));
+    valTxt.setAttribute("text-anchor", "middle"); valTxt.setAttribute("font-size", "11");
+    valTxt.setAttribute("fill", "#7a7066"); valTxt.textContent = String(b.total);
+    g.append(valTxt);
+
+    const yrTxt = document.createElementNS(svgNS, "text");
+    yrTxt.setAttribute("x", String(x + barW / 2)); yrTxt.setAttribute("y", String(padT + chartH + 16));
+    yrTxt.setAttribute("text-anchor", "middle"); yrTxt.setAttribute("font-size", "11.5");
+    yrTxt.setAttribute("fill", "#2b2620"); yrTxt.textContent = String(b.year);
+    g.append(yrTxt);
+
+    svg.append(g);
+  });
+  box.append(svg);
+}
+
+function renderTimelineSummary() {
+  const box = $("t-summary");
+  box.replaceChildren();
+  const sum = timelineData.summary || {};
+  const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString("cs-CZ"));
+  if (activeSummaryTab === "by_currency") {
+    const rows = (sum.by_currency || []).map((r) => [r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  } else if (activeSummaryTab === "by_person") {
+    const rows = (sum.by_person || []).map((r) => [r.person, r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Osoba", "Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  } else {
+    const rows = (sum.by_place || []).map((r) => [r.place, r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Místo", "Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  }
+}
+
+function renderTimeline() {
+  const kindFilter = $("t-kind").value;
+  const events = (timelineData.events || []).filter((e) => !kindFilter || e.kind === kindFilter);
+  const amounts = timelineData.amounts || [];
+  $("t-stats").textContent = `${events.length} dat · ${amounts.length} částek`;
+
+  renderTimelineChart();
+
+  const evBox = $("t-events");
+  evBox.replaceChildren();
+  const evRows = events.map((e) => [
+    e.normalized || "—",
+    e.as_written || "—",
+    e.kind === "document_date" ? "datum vydání" : "zmíněné",
+    e.meaning || "—",
+    `${e.document_type || e.image} (${e.image})`,
+    e.quote || e.image,
+  ]);
+  const evTbl = table(["ISO datum", "V listině", "Typ", "Význam", "Listina", "Citace (otevřít)"], evRows, 5, (_q, _ln, rowIdx) => {
+    const ev = events[rowIdx];
+    if (ev) openDocumentFromOtherView(ev.image, ev.quote || undefined);
+  });
+  evBox.append(evTbl);
+
+  renderTimelineSummary();
+
+  const amBox = $("t-amounts");
+  amBox.replaceChildren();
+  const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString("cs-CZ"));
+  const amRows = amounts.map((a) => [
+    a.doc_date_iso || "—",
+    a.as_written || "—",
+    fmt(a.value),
+    a.currency || "—",
+    a.meaning || "—",
+    `${a.place_of_issue || "—"} · ${a.image}`,
+    a.quote || a.image,
+  ]);
+  const amTbl = table(["Datum listiny", "V listině", "Hodnota", "Měna", "Význam", "Místo & soubor", "Citace (otevřít)"], amRows, 6, (_q, _ln, rowIdx) => {
+    const am = amounts[rowIdx];
+    if (am) openDocumentFromOtherView(am.image, am.quote || undefined);
+  });
+  amBox.append(amTbl);
+}
+
+// ---------- Přepínání pohledů ----------
+function switchView(viewName) {
+  activeView = viewName;
+  $("nav-docs").classList.toggle("on", viewName === "docs");
+  $("nav-graph").classList.toggle("on", viewName === "graph");
+  $("nav-timeline").classList.toggle("on", viewName === "timeline");
+
+  $("view-docs").classList.toggle("hidden", viewName !== "docs");
+  $("view-graph").classList.toggle("hidden", viewName !== "graph");
+  $("view-timeline").classList.toggle("hidden", viewName !== "timeline");
+
+  $("doc-filters").classList.toggle("hidden", viewName !== "docs");
+  $("count").classList.toggle("hidden", viewName !== "docs");
+
+  if (viewName === "graph") {
+    loadGraph();
+  } else if (viewName === "timeline") {
+    loadTimeline();
+  }
+}
+
+$("nav-docs").onclick = () => switchView("docs");
+$("nav-graph").onclick = () => switchView("graph");
+$("nav-timeline").onclick = () => switchView("timeline");
+
 document.addEventListener("keydown", (e) => {
+  if (activeView !== "docs") return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
