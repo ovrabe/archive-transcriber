@@ -23,7 +23,7 @@ cp .env.example .env    # doplňte klíče
 
 ## Použití
 
-Fotky (JPG, PNG, WEBP) dejte do složky `inbox/` a spusťte:
+Fotky (JPG, PNG, WEBP, HEIC) dejte do složky `inbox/` a spusťte:
 
 ```bash
 source .venv/bin/activate
@@ -62,7 +62,6 @@ Každá fotka se posílá do Google (Gemini API) a do Anthropic (Claude API). Be
 ## Omezení
 
 - Kvalita na skutečném rukopisu ze 17. století zatím není změřená; kurent bude těžší než španělština.
-- HEIC fotky z iPhonu zatím nejsou podporované – exportujte je jako JPG.
 - Silnější modely Gemini nejsou na bezplatné úrovni dostupné.
 
 ## Licence

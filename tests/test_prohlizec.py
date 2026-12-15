@@ -48,6 +48,18 @@ def test_photo_links_and_missing_photo(folders, capsys):
     assert "u 1 chybí fotka" in capsys.readouterr().out
 
 
+def test_heic_gets_jpeg_preview_for_browser(folders):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox / "iphone foto.heic")
+    write_record(output, "iphone foto.heic")
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)]) == 0
+    records = embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))
+    assert records[0]["photo_url"] == "_nahledy/iphone%20foto.heic.jpg"
+    preview = output / "_nahledy" / "iphone foto.heic.jpg"
+    assert preview.exists()
+
+
 def test_text_cannot_break_the_page(folders):
     inbox, output = folders
     output.mkdir()

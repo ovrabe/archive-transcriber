@@ -9,16 +9,26 @@ import os
 from pathlib import Path
 
 import anthropic
+import pillow_heif
 from google import genai
 from google.genai import errors, types
-from PIL import Image
+from PIL import Image, ImageOps
 
 import naklady
 import struktura
 
+pillow_heif.register_heif_opener()
+
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 
-MIME_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
 
 # Gemini bez tohoto nastavení při přetížení (503) hned vzdá. 429 záměrně neopakujeme:
 # na bezplatné úrovni znamená vyčerpaný denní limit a čekání by nepomohlo.
@@ -116,14 +126,19 @@ def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str
     return response.text.strip(), usage
 
 
-def image_for_claude(image_path: Path) -> str:
-    """Zmenší fotku a vrátí ji jako base64 JPEG."""
+def resize_to_jpeg(image_path: Path, max_edge: int = CLAUDE_MAX_EDGE_PX) -> bytes:
+    """Otočí fotku podle EXIF, zmenší ji a vrátí bajty JPEGu (pro Clauda i náhled HEIC v prohlížeči)."""
     with Image.open(image_path) as image:
-        image = image.convert("RGB")
-        image.thumbnail((CLAUDE_MAX_EDGE_PX, CLAUDE_MAX_EDGE_PX))
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        image.thumbnail((max_edge, max_edge))
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=90)
-    return base64.standard_b64encode(buffer.getvalue()).decode("ascii")
+    return buffer.getvalue()
+
+
+def image_for_claude(image_path: Path) -> str:
+    """Zmenší fotku a vrátí ji jako base64 JPEG."""
+    return base64.standard_b64encode(resize_to_jpeg(image_path)).decode("ascii")
 
 
 def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,

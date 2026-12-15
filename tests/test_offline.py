@@ -45,11 +45,21 @@ def test_missing_inbox_folder(fake_api, tmp_path, capsys):
 
 
 def test_unsupported_formats_are_skipped(fake_api, folders, capsys):
-    (folders[0] / "foto.heic").touch()
+    (folders[0] / "dokument.pdf").touch()
     (folders[0] / "poznamky.txt").touch()
     run(folders)
     assert photo_calls(fake_api) == []
     assert capsys.readouterr().out.count("nepodporovaný formát") == 2
+
+
+def test_heic_and_heif_are_supported(fake_api, folders):
+    inbox, output = folders
+    make_image(inbox / "iphone.heic")
+    make_image(inbox / "dalsi.heif")
+    assert run(folders) == 0
+    assert photo_calls(fake_api) == ["dalsi.heif", "iphone.heic"]
+    assert (output / "iphone.json").exists()
+    assert (output / "dalsi.md").exists()
 
 
 def test_missing_single_file(fake_api, folders, capsys):
@@ -131,6 +141,19 @@ def test_large_photo_is_shrunk_for_claude(tmp_path):
     width, height = Image.open(io.BytesIO(data)).size
     assert max(width, height) <= modely.CLAUDE_MAX_EDGE_PX
     assert len(data) < 5 * 1024 * 1024
+
+
+@pytest.mark.parametrize("filename", ["iphone.heic", "iphone.jpg"])
+def test_heic_and_exif_orientation_converted_to_jpeg(tmp_path, filename):
+    photo = tmp_path / filename
+    img = Image.new("RGB", (400, 200), (238, 228, 205))
+    exif = Image.Exif()
+    exif[0x0112] = 6  # orientace 90° po směru hodinových ručiček
+    img.save(photo, exif=exif.tobytes(), quality=90)
+    data = base64.b64decode(modely.image_for_claude(photo))
+    converted = Image.open(io.BytesIO(data))
+    assert converted.format == "JPEG"
+    assert converted.size == (200, 400)
 
 
 def test_clients_retry_temporary_errors(fake_api, folders):

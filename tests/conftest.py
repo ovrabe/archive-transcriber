@@ -35,7 +35,8 @@ def folders(tmp_path):
 
 
 def make_image(path: Path, size=(800, 600)) -> Path:
-    Image.new("RGB", size, (238, 228, 205)).save(path, quality=90)
+    fmt = "HEIF" if path.suffix.lower() in (".heic", ".heif") else None
+    Image.new("RGB", size, (238, 228, 205)).save(path, format=fmt, quality=90)
     return path
 
 

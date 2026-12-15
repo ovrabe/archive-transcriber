@@ -11,8 +11,20 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+import modely
+
 PROJECT_DIR = Path(__file__).parent
 TEMPLATE_PATH = PROJECT_DIR / "sablony" / "prohlizec.html"
+
+
+def _heic_preview(photo: Path, output_dir: Path) -> Path:
+    """Prohlížeče mimo Safari neumí HEIC zobrazit přímo, proto do výstupu uložíme JPEG náhled."""
+    preview_dir = output_dir / "_nahledy"
+    preview_dir.mkdir(exist_ok=True)
+    preview = preview_dir / f"{photo.name}.jpg"
+    if not preview.exists() or preview.stat().st_mtime < photo.stat().st_mtime:
+        preview.write_bytes(modely.resize_to_jpeg(photo))
+    return preview
 
 
 def load_records(output_dir: Path, inbox_dir: Path) -> list:
@@ -25,8 +37,12 @@ def load_records(output_dir: Path, inbox_dir: Path) -> list:
             print(f"– {record_path.name}: není záznam strany, přeskakuji")
             continue
         photo = inbox_dir / record["image"]
-        # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
-        record["photo_url"] = quote(os.path.relpath(photo, output_dir)) if photo.exists() else ""
+        if photo.exists():
+            display_photo = _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
+            # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
+            record["photo_url"] = quote(os.path.relpath(display_photo, output_dir))
+        else:
+            record["photo_url"] = ""
         records.append(record)
     return records
 
