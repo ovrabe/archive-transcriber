@@ -13,7 +13,7 @@
   header h1 { font: 500 19px/1 Georgia, serif; margin: 0 12px 0 0; }
   header .count { color: var(--muted); font-size: 13px; margin-right: auto; }
   input, select, button { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); padding: 6px 9px; }
-  input[type=search] { width: 240px; }
+  input[type=search] { flex: 1 1 200px; max-width: 260px; min-width: 140px; }
   button { cursor: pointer; } button:hover { border-color: var(--accent); }
   main { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 59px); }
   #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--card); }
@@ -48,7 +48,15 @@
   td.quote { font-family: Georgia, serif; color: var(--accent); cursor: pointer; } td.quote:hover { text-decoration: underline; }
   .none { color: var(--muted); font-size: 14px; }
   footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; height: auto; } #list { max-height: 300px; } .split { grid-template-columns: 1fr; } }
+  @media (max-width: 1000px) {
+    header { gap: 8px; padding: 10px 14px; }
+    header select { flex: 1 1 130px; }
+    main { grid-template-columns: 1fr; height: auto; }
+    #list { max-height: 260px; }
+    .split { grid-template-columns: 1fr; }
+    .viewer { height: 360px; }
+    .text { height: auto; max-height: 420px; }
+  }
 </style>
 </head>
 <body>
@@ -88,6 +96,17 @@ $("f-flag").onchange = renderList;
 $("q").oninput = renderList;
 
 let current = null;
+let activeControls = null;
+const rotKey = (r) => `archivni-prepis:rot:${r.image}`;
+const loadRotation = (r) => { try { return Number(localStorage.getItem(rotKey(r))) || 0; } catch { return 0; } };
+const saveRotation = (r, deg) => {
+  try {
+    const normalized = ((deg % 360) + 360) % 360;
+    if (normalized) localStorage.setItem(rotKey(r), String(normalized));
+    else localStorage.removeItem(rotKey(r));
+  } catch {}
+};
+
 function visible() {
   const words = fold($("q").value).split(/\s+/).filter(Boolean);
   return records.filter((r) =>
@@ -102,6 +121,14 @@ function visible() {
 // Chronologicky; strany bez data na konec.
 const sorted = (list) => list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
 
+function selectRecord(r) {
+  current = r;
+  renderList();
+  renderDetail(r);
+  const active = $("#list .item.active");
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
 function renderList() {
   const shown = sorted(visible());
   $("count").textContent = `${shown.length} z ${records.length} stran`;
@@ -115,7 +142,7 @@ function renderList() {
     if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
     if (needsPhoto(r)) badges.append(el("span", "badge warn", "dofotit"));
     item.append(badges);
-    item.onclick = () => { current = r; renderList(); renderDetail(r); };
+    item.onclick = () => selectRecord(r);
     list.append(item);
   });
 }
@@ -140,14 +167,16 @@ function markedText(text, found) {
 
 function photoViewer(r) {
   const viewer = el("div", "viewer");
-  if (!r.photo_url) { viewer.append(el("div", "nophoto", `Fotka ${r.image} není ve složce s fotkami.`)); return viewer; }
+  if (!r.photo_url) { viewer.append(el("div", "nophoto", `Fotka ${r.image} není ve složce s fotkami.`)); return { viewer, rotate: null }; }
   const img = el("img"); img.src = r.photo_url; img.alt = r.image;
-  let scale = 1, rotation = 0, x = 0, y = 0;
+  let scale = 1, rotation = loadRotation(r), x = 0, y = 0;
   const apply = () => { img.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) rotate(${rotation}deg) scale(${scale})`; };
+  const rotate = () => { rotation = (rotation + 90) % 360; saveRotation(r, rotation); apply(); };
   const tools = el("div", "tools");
-  [["↻", "Otočit", () => { rotation = (rotation + 90) % 360; }], ["+", "Přiblížit", () => { scale *= 1.4; }],
-   ["−", "Oddálit", () => { scale = Math.max(0.5, scale / 1.4); }], ["⟲", "Původní", () => { scale = 1; rotation = 0; x = 0; y = 0; }]]
-    .forEach(([label, hint, action]) => { const b = el("button", "", label); b.title = hint; b.onclick = (e) => { e.stopPropagation(); action(); apply(); }; tools.append(b); });
+  [["↻", "Otočit (R)", rotate], ["+", "Přiblížit", () => { scale *= 1.4; apply(); }],
+   ["−", "Oddálit", () => { scale = Math.max(0.5, scale / 1.4); apply(); }],
+   ["⟲", "Původní", () => { scale = 1; rotation = 0; x = 0; y = 0; saveRotation(r, 0); apply(); }]]
+    .forEach(([label, hint, action]) => { const b = el("button", "", label); b.title = hint; b.onclick = (e) => { e.stopPropagation(); action(); }; tools.append(b); });
   viewer.onwheel = (e) => { e.preventDefault(); scale = Math.min(12, Math.max(0.5, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); apply(); };
   viewer.onmousedown = (e) => {
     const startX = e.clientX - x, startY = e.clientY - y; viewer.style.cursor = "grabbing";
@@ -156,7 +185,7 @@ function photoViewer(r) {
     window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
   };
   apply(); viewer.append(tools, img);
-  return viewer;
+  return { viewer, rotate };
 }
 
 function table(headers, rows, quoteColumn, onQuote) {
@@ -189,11 +218,13 @@ function renderDetail(r) {
     [...tabBar.children].forEach((b, i) => b.classList.toggle("on", i === index));
     const next = markedText(tabs[index][1] || "", found); textBox.replaceWith(next); textBox = next;
   };
-  tabs.forEach(([label], i) => { const b = el("button", "", label); b.onclick = () => show(i); tabBar.append(b); });
+  tabs.forEach(([label], i) => { const b = el("button", "", label); b.title = `Klávesa ${i + 1}`; b.onclick = () => show(i); tabBar.append(b); });
   right.append(tabBar, textBox);
-  const split = el("div", "split"); split.append(photoViewer(r), right); d.append(split);
+  const pv = photoViewer(r);
+  const split = el("div", "split"); split.append(pv.viewer, right); d.append(split);
   show(0);
-  const showQuote = (q) => { show(1, q); split.scrollIntoView({ behavior: "smooth" }); };
+  activeControls = { show, rotate: pv.rotate };
+  const showQuote = (q) => { show(1, q); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
 
   const facts = el("div", "facts");
   const fact = (k, v, warn) => { const f = el("div", "fact" + (warn ? " warn" : "")); f.append(el("div", "k", k), el("div", "", v || "—")); facts.append(f); };
@@ -226,8 +257,25 @@ function renderDetail(r) {
     a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), -1));
 
   const cost = r.usage.reduce((sum, x) => sum + (x.cost_usd || 0), 0);
-  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD`));
+  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, R otočit, 1–5 záložky`));
 }
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const shown = sorted(visible());
+    if (!shown.length) return;
+    const idx = shown.indexOf(current);
+    const next = idx === -1 ? 0 : (idx + (e.key === "ArrowRight" ? 1 : -1) + shown.length) % shown.length;
+    e.preventDefault();
+    selectRecord(shown[next]);
+  } else if ((e.key === "r" || e.key === "R") && activeControls?.rotate) {
+    activeControls.rotate();
+  } else if (e.key >= "1" && e.key <= "5" && activeControls) {
+    activeControls.show(Number(e.key) - 1);
+  }
+});
 
 renderList();
 const first = sorted(visible())[0];

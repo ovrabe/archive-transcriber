@@ -80,3 +80,14 @@ def test_other_json_files_are_skipped(folders, capsys):
     prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
     assert [r["image"] for r in embedded_records((output / "prohlizec.html").read_text(encoding="utf-8"))] == ["dobra.jpg"]
     assert capsys.readouterr().out.count("není záznam strany") == 2
+
+
+def test_viewer_includes_rotation_memory_and_shortcuts(folders):
+    inbox, output = folders
+    output.mkdir()
+    write_record(output, "dobra.jpg")
+    prohlizec.main(["--inbox", str(inbox), "--vystup", str(output)])
+    page = (output / "prohlizec.html").read_text(encoding="utf-8")
+    assert "archivni-prepis:rot:" in page
+    assert "ArrowRight" in page
+    assert page.count("</script>") == 2
