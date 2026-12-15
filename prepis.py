@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 import export_md
 import modely
 import naklady
+import rejstrik
 
 PROJECT_DIR = Path(__file__).parent
 INBOX_DIR = PROJECT_DIR / "inbox"
@@ -168,6 +169,7 @@ def main(argv: list = None) -> int:
               + (f" ({cost:.4f} USD)" if cost is not None else ""))
 
     if pages:
+        rejstrik.write_index(args.vystup)
         print("\n" + naklady.summary(pages))
     return 1 if failures else 0
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import modely
+import rejstrik
 
 PROJECT_DIR = Path(__file__).parent
 TEMPLATE_PATH = PROJECT_DIR / "sablony" / "prohlizec.html"
@@ -28,14 +29,8 @@ def _heic_preview(photo: Path, output_dir: Path) -> Path:
 
 
 def load_records(output_dir: Path, inbox_dir: Path) -> list:
-    records = []
-    for record_path in sorted(output_dir.glob("*.json")):
-        try:
-            record = json.loads(record_path.read_text(encoding="utf-8"))
-            record["analysis"], record["entities"]  # záznam starého či cizího tvaru přeskočíme
-        except (json.JSONDecodeError, KeyError, TypeError):
-            print(f"– {record_path.name}: není záznam strany, přeskakuji")
-            continue
+    records = rejstrik.load_records(output_dir)
+    for record in records:
         photo = inbox_dir / record["image"]
         if photo.exists():
             display_photo = _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
@@ -43,7 +38,6 @@ def load_records(output_dir: Path, inbox_dir: Path) -> list:
             record["photo_url"] = quote(os.path.relpath(display_photo, output_dir))
         else:
             record["photo_url"] = ""
-        records.append(record)
     return records
 
 
