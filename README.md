@@ -44,10 +44,11 @@ Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se vše
 
 Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py` nebo `python export_md.py` pro obnovení `.md` souborů).
 
-Pro větší dávky (čistě Google režim `--jen-gemini`, sleva ~50 %) slouží dávkový běh:
+Pro větší dávky (Gemini i Claude Batch API, sleva ~50 %) slouží dávkový běh:
 
 ```bash
-python davka.py odeslat --jazyk es --jen-gemini --usporny
+python davka.py odeslat --jazyk es --jen-gemini --usporny   # čistě Google
+python davka.py odeslat --jazyk de                          # Gemini přepis + Claude Opus/Haiku (pro kurent)
 python davka.py stav
 python davka.py pokracovat
 ```

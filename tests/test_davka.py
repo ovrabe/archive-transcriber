@@ -82,15 +82,23 @@ def test_batch_discount_halves_cost_and_updates_summary():
     assert "dávková cena −50 %" in text
 
 
-def test_odeslat_requires_jen_gemini_and_key(monkeypatch, folders, capsys):
+def test_odeslat_checks_required_keys_per_mode(monkeypatch, folders, capsys):
     inbox, output = folders
-    assert davka.main(["odeslat", "--jazyk", "es", "--inbox", str(inbox), "--vystup", str(output)]) == 1
-    assert "--jen-gemini" in capsys.readouterr().out
-
     monkeypatch.setattr(davka, "load_dotenv", lambda *a, **kw: None)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    assert davka.main(["odeslat", "--jazyk", "de", "--inbox", str(inbox), "--vystup", str(output)]) == 1
+    out = capsys.readouterr().out
+    assert "GEMINI_API_KEY" in out and "ANTHROPIC_API_KEY" in out
+
     assert davka.main(["odeslat", "--jazyk", "es", "--jen-gemini", "--inbox", str(inbox), "--vystup", str(output)]) == 1
-    assert "GEMINI_API_KEY" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "GEMINI_API_KEY" in out and "ANTHROPIC_API_KEY" not in out
+
+    assert davka.main(["odeslat", "--jazyk", "es", "--jen-claude", "--inbox", str(inbox), "--vystup", str(output)]) == 1
+    out = capsys.readouterr().out
+    assert "ANTHROPIC_API_KEY" in out and "GEMINI_API_KEY" not in out
 
 
 def test_full_three_phase_batch_lifecycle(monkeypatch, folders):
@@ -165,3 +173,116 @@ def test_failed_batch_returns_error(monkeypatch, folders, capsys):
     assert davka.main(["odeslat", "--jazyk", "es", "--jen-gemini", "--inbox", str(inbox), "--vystup", str(output)]) == 0
     assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 1
     assert "selhala" in capsys.readouterr().out
+
+
+class FakeAnthropicBatchClient:
+    """Falešný Anthropic klient simulující Message Batches API."""
+
+    def __init__(self, responses_by_batch: list[list[dict]]):
+        self.created_batches = []
+        self.statuses = {}
+        self.responses_by_batch = responses_by_batch
+        self.beta = SimpleNamespace(messages=SimpleNamespace(batches=SimpleNamespace(
+            create=self._create, retrieve=self._retrieve, results=self._results,
+        )))
+
+    def _create(self, *, requests):
+        idx = len(self.created_batches)
+        bid = f"msgbatch_{idx + 1}"
+        self.created_batches.append(list(requests))
+        self.statuses[bid] = "ended"
+        return SimpleNamespace(id=bid, processing_status="in_progress")
+
+    def _retrieve(self, bid):
+        return SimpleNamespace(id=bid, processing_status=self.statuses[bid])
+
+    def _results(self, bid):
+        idx = int(bid.split("_")[-1]) - 1
+        entries = []
+        for item in self.responses_by_batch[idx]:
+            msg = SimpleNamespace(
+                model=item["model"],
+                stop_reason="end_turn",
+                content=[SimpleNamespace(type="text", text=item["text"])],
+                usage=SimpleNamespace(input_tokens=item["in_tok"], output_tokens=item["out_tok"]),
+            )
+            entries.append(SimpleNamespace(
+                custom_id=item["custom_id"],
+                result=SimpleNamespace(type="succeeded", message=msg),
+            ))
+        return entries
+
+
+def test_mixed_gemini_and_anthropic_batch_with_spaces_in_filename(monkeypatch, folders):
+    inbox, output = folders
+    make_image(inbox / "Kopie souboru listina.jpg")
+
+    fake_gemini = FakeBatchClient({
+        "transcribe": [{"key": "Kopie souboru listina.jpg", "response": _gemini_resp("SUROVÝ Kurent", 1000, 400, 100)}],
+    })
+    fake_claude = FakeAnthropicBatchClient([
+        [{"custom_id": "p-0", "model": "claude-opus-5-5",
+          "text": sample_analysis().model_dump_json(), "in_tok": 5000, "out_tok": 3000}],
+        [{"custom_id": "p-0", "model": "claude-haiku-5-5",
+          "text": sample_entities().model_dump_json(), "in_tok": 1000, "out_tok": 500}],
+    ])
+
+    monkeypatch.setattr(davka, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
+    monkeypatch.delenv("ENTITY_MODEL", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(davka.modely, "create_clients", lambda **kw: (fake_gemini, fake_claude))
+
+    # Fáze 1: Gemini přepis
+    assert davka.main(["odeslat", "--jazyk", "de", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    # Fáze 1 -> Fáze 2: Claude Opus Batch
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert fake_claude.created_batches[0][0]["custom_id"] == "p-0"
+    assert fake_claude.created_batches[0][0]["params"]["model"] == "claude-opus-5-5"
+    # Fáze 2 -> Fáze 3: Claude Haiku Batch
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert fake_claude.created_batches[1][0]["params"]["model"] == "claude-haiku-5-5"
+    # Finalizace
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    rec = json.loads((output / "Kopie souboru listina.json").read_text(encoding="utf-8"))
+    assert [u["model"] for u in rec["usage"]] == ["gemini-4-carbon", "claude-opus-5-5", "claude-haiku-5-5"]
+    # Opus: 50 % z (5000×4 + 3000×20)/1e6 = 0.04
+    assert rec["usage"][1]["cost_usd"] == pytest.approx(0.04)
+
+
+def test_jen_claude_batch_skips_gemini(monkeypatch, folders):
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+    output.mkdir()
+    (output / "listina.md").write_text(
+        "- **Modely:** gemini-4-hydrogen (přepis), claude-opus-5-5 (kontrola)\n\n## Surový přepis (Gemini)\n\nText\n",
+        encoding="utf-8",
+    )
+
+    fake_claude = FakeAnthropicBatchClient([
+        [{"custom_id": "p-0", "model": "claude-sonnet-5-5",
+          "text": sample_analysis().model_dump_json(), "in_tok": 4000, "out_tok": 2000}],
+        [{"custom_id": "p-0", "model": "claude-haiku-5-5",
+          "text": sample_entities().model_dump_json(), "in_tok": 800, "out_tok": 300}],
+    ])
+    monkeypatch.setattr(davka, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(davka.modely, "create_clients", lambda **kw: (None, fake_claude))
+
+    assert davka.main(["odeslat", "--jazyk", "de", "--jen-claude", "--usporny",
+                       "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    rec = json.loads((output / "listina.json").read_text(encoding="utf-8"))
+    assert rec["gemini_model"] == "gemini-4-hydrogen"
+    assert [u["model"] for u in rec["usage"]] == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+
+
+def test_chunk_anthropic_requests_splits_over_limit():
+    reqs = [{"custom_id": f"p-{i}", "params": {"data": "x" * 100}} for i in range(5)]
+    chunks = davka._chunk_anthropic_requests(reqs, max_bytes=300)
+    assert len(chunks) >= 2
+    assert sum(len(c) for c in chunks) == 5

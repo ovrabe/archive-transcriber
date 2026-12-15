@@ -47,6 +47,8 @@ def load_records(output_dir: Path) -> list[dict]:
     """Načte všechny platné JSON záznamy stran ze složky output_dir; cizí či rozbité přeskočí."""
     records = []
     for record_path in sorted(output_dir.glob("*.json")):
+        if record_path.name.startswith("_"):
+            continue
         try:
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record["analysis"], record["entities"]
