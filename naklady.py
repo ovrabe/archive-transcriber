@@ -28,13 +28,15 @@ class Usage:
     model: str
     input_tokens: int
     output_tokens: int
+    batch: bool = False
 
     @property
     def cost_usd(self):
         prices = lookup_prices(self.model)
         if prices is None:
             return None
-        return (self.input_tokens * prices[0] + self.output_tokens * prices[1]) / 1_000_000
+        factor = 0.5 if self.batch else 1.0
+        return factor * (self.input_tokens * prices[0] + self.output_tokens * prices[1]) / 1_000_000
 
 
 def lookup_prices(model: str):
@@ -91,8 +93,9 @@ def summary(pages: list) -> str:
     if known:
         average = sum(known) / len(known)
         lines.append(f"Cena celkem: {sum(known):.3f} USD, průměr na stranu: {average:.4f} USD")
-        lines.append(f"Odhad pro 1000 stran: {average * 1000:.0f} USD "
-                     f"(v dávkovém režimu by to bylo zhruba o polovinu méně)")
+        is_batch = all(usage.batch for page in pages for usage in page)
+        note = "dávková cena −50 %" if is_batch else "v dávkovém režimu by to bylo zhruba o polovinu méně"
+        lines.append(f"Odhad pro 1000 stran: {average * 1000:.0f} USD ({note})")
     if len(known) < len(pages):
         lines.append("U některého modelu chybí cena v naklady.py – u těch stran jsou jen tokeny.")
     return "\n".join(lines)

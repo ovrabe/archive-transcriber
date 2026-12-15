@@ -44,6 +44,14 @@ Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se vše
 
 Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py` nebo `python export_md.py` pro obnovení `.md` souborů).
 
+Pro větší dávky (čistě Google režim `--jen-gemini`, sleva ~50 %) slouží dávkový běh:
+
+```bash
+python davka.py odeslat --jazyk es --jen-gemini --usporny
+python davka.py stav
+python davka.py pokracovat
+```
+
 Zpracování má tři volání: Gemini přepíše fotku, Claude Opus přepis zkontroluje proti fotce a přeloží, levný Claude Haiku pak z hotového textu vytáhne osoby, místa a data.
 
 Každý výsledek uvádí spotřebu tokenů a cenu; vše se navíc zapisuje do `hotovo/naklady.csv` a na konci běhu se vypíše souhrn s odhadem pro 1000 stran. Ceník je v `naklady.py`.
