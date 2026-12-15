@@ -5,9 +5,15 @@ from datetime import date
 from pathlib import Path
 
 # USD za 1 milion tokenů (vstup, výstup). Výstup zahrnuje i „přemýšlení“ modelu – účtuje se stejně.
-# Stav 12/2026. Gemini 3.8 Flash má úvodní cenu do 31. 12. 2026, od 1. 1. 2027 je dvojnásobná
-# (1.50 / 7.50). Model, který tu chybí, se změří jen v tokenech – cenu doplň podle ceníku.
+# Stav 12/2026:
+# - Gemini: ai.google.dev/gemini-api/docs/pricing (Gemini 3.8 Flash má úvodní cenu do 31. 12. 2026,
+#   od 1. 1. 2027 je 1.50 / 7.50).
+# - Claude: platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5 platí pro vstupy do 100 tis. tokenů).
+# Model, který tu chybí, se změří jen v tokenech – cenu doplň podle ceníku.
 PRICES_PER_MILLION = {
+    "gemini-4-carbon": (4.00, 20.00),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-4-hydrogen": (1.50, 7.50),
     "gemini-3.8-flash": (0.75, 3.75),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),

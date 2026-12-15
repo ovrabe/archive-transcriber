@@ -3,6 +3,7 @@ import csv
 
 import pytest
 
+import modely
 import naklady
 import prepis
 from conftest import make_image
@@ -12,6 +13,16 @@ from test_offline import run
 def test_cost_from_price_list():
     # Opus: 5000 × 4 USD + 3000 × 20 USD za milion = 0.02 + 0.06
     assert naklady.Usage("claude-opus-5-5", 5000, 3000).cost_usd == pytest.approx(0.08)
+    # Gemini 4 Carbon: 5000 × 4 USD + 3000 × 20 USD za milion = 0.02 + 0.06
+    assert naklady.Usage("gemini-4-carbon", 5000, 3000).cost_usd == pytest.approx(0.08)
+
+
+def test_default_models_have_known_prices(monkeypatch):
+    for var in ("GEMINI_MODEL", "CLAUDE_MODEL", "ENTITY_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    for model in (modely.gemini_model(), modely.claude_model(), modely.entity_model()):
+        assert model in naklady.PRICES_PER_MILLION
+        assert naklady.Usage(model, 1000, 1000).cost_usd is not None
 
 
 def test_unknown_model_has_no_price():
