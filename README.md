@@ -1,36 +1,79 @@
-# Archivní přepis
+![Archivní přepis: ze 17. století do databáze a sítě vztahů. Smyšlená ukázka bez archivních fotografií.](assets/hero.png)
 
-Automatický přepis a překlad fotografií archivních listin ze 17. století – španělština (procesal, humanistická kurzíva) a němčina (kurent).
+Automatický přepis, překlad a indexace fotografií archivních listin ze 17. století – španělština (*procesal*, humanistická kurzíva) a němčina (*kurent*). Dva modely kontrolují jeden druhého, výsledky se ukládají lokálně do JSONu i SQLite korpusu (`korpus.db`) a v prohlížeči máte rovnou interaktivní **síť vztahů**, **časovou osu** a **GraphRAG chat s citacemi**.
 
-Dva modely, každý na to, v čem je silný:
+> **English:** An archival transcription and research pipeline for 17th-century Spanish and German manuscripts. Gemini transcribes high-resolution photos, Claude verifies against the image, expands abbreviations, translates into Czech and extracts structured entities and relations. Everything is stored locally in JSON and a rebuildable SQLite database (`korpus.db`) with FTS5 full-text search, embeddings, an interactive relationship graph, timeline, Word export (`.docx`) and citation-grounded RAG Q&A (`--web`). No archival images are stored in this repository.
 
-1. **Gemini** přečte rukopis a přepíše ho doslovně, nejistá místa označí `[?]`.
-2. **Claude** přepis zkontroluje proti fotce, opraví chyby, rozepíše zkratky, přeloží do češtiny, vypíše sporná místa a krátký regest.
+> **Upozornění:** jazykové modely umí „domyslet“ text, který na listině není. Výstup je pracovní pomůcka, ne edice – jména, data a částky vždy ověřte proti originálu.
 
-Výsledek je jeden Markdown soubor na fotku.
+## Co nástroj řeší
 
-> **Upozornění:** jazykové modely umí „domyslet“ text, který na listině není. Výstup je pracovní pomůcka, ne edice. Jména, data a částky vždy ověřte proti originálu.
+| Úkon | Ruční práce | S nástrojem |
+|---|---|---|
+| Prvotní čtení rukopisu | pomalé luštění znak po znaku | doslovný přepis s označením nejistých míst `[?]` + rozepsání zkratek |
+| Kontrola a překlad | ruční poznámky bokem | kontrola proti fotce, český překlad, regest a tabulka sporných míst |
+| Hledání jmen, míst a částek | listování složkou po souboru | lokální SQLite `korpus.db` (FTS5 bez diakritiky + aliasy variant jmen) |
+| Souvislosti mezi listinami | ruční kartotéka | interaktivní síť vztahů „kdo – jak – komu“, časová osa a GraphRAG dotazy |
+| Předání k další práci | ruční přepis do dokumentu | čitelný Markdown, rejstřík `index.csv`, prohlížeč `--web` i Word (`.docx`) |
 
-## Instalace
+## Jak to funguje
 
-Potřebujete [uv](https://docs.astral.sh/uv/) (správce Pythonu) a API klíče pro [Gemini](https://aistudio.google.com) a [Claude](https://platform.claude.com).
+![Čtyři kroky: 1 Přepis, 2 Kontrola a překlad, 3 Korpus a vztahy, 4 Síť, RAG a export.](assets/jak-funguje.png)
+
+1. **Gemini** přečte fotografii v plném rozlišení (`MEDIA_RESOLUTION_HIGH`) a nejistá místa označí `[?]`.
+2. **Claude** přepis ověří proti fotce, rozepíše zkratky, přeloží text do češtiny, vytvoří regest a vypíše sporná místa (`PageAnalysis`).
+3. **Extrakce entit a vztahů** (`ENTITY_MODEL`, výchozí Haiku) nad čistým textem vytáhne osoby, místa, instituce, data, částky, témata a směrované vztahy s citací (`TextEntities`).
+4. **Lokální korpus a rozhraní** uloží výstupy do `hotovo/*.json` a `.md`, sestaví SQLite databázi `hotovo/korpus.db`, spočítá embeddingy a zobrazí je ve webovém rozhraní `--web`.
+
+## Korpus, síť vztahů a GraphRAG (`--web`)
+
+![Ukázka sítě vztahů a dotazu Zeptej se archivu nad smyšleným příkladem bez archivních fotek.](assets/ukazka-graf-rag.png)
+
+Webové rozhraní spuštěné přes `python prohlizec.py --web` nabízí čtyři pohledy nad `hotovo/korpus.db`:
+
+- **Listiny** – čtení přepisu a překladu přímo vedle otočitelné/přiblížitelné fotky, číslování řádků, tlačítko *Kopírovat*, počítadlo `[?]`, proklik ze sporných míst na řádek a FTS5 fulltextové vyhledávání bez diakritiky.
+- **Síť vztahů** – interaktivní graf osob, míst a institucí se sémantickými predikáty na hranách (*„dluží 250 zl.“*, *„píše z“*), filtrem letopočtu, jazyka, typu vztahu i konkrétního predikátu, rozkliknutím hrany na listiny s citací a sloučením duplicitních jmen do `hotovo/aliasy.json`.
+- **Časová osa & částky** – chronologický přehled dat vydání i zmíněných dat a souhrny částek podle měny, osoby a místa.
+- **Zeptej se archivu** – hybridní GraphRAG chat (FTS5 + vektorová podobnost přes Gemini Embedding API + sousední uzly v grafu). Model odpovídá výhradně z nalezených pasáží a přidává klikací citace `[soubor.jpg:ř.X]`.
+
+Ukázku výstupního formátu nad čistě smyšlenou listinou (bez jakýchkoli archivních fotografií či skutečných jmen) najdeš v [examples/ukazka-vystupu.md](examples/ukazka-vystupu.md).
+
+## Architektura
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img alt="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, lokální hotovo/ s korpus.db a webový prohlížeč či export do Wordu." src="docs/architecture-light.svg">
+</picture>
+
+## Ochrana dat a bezpečnostní pojistky
+
+| Pravidlo | Jak je hlídané |
+|---|---|
+| Fotky, výstupy, DB i vlastní přepisy nejdou do Gitu | `.gitignore` (`inbox/*`, `hotovo/*`, `ground_truth/*`) |
+| API klíče zůstávají mimo repozitář | `.env` je v `.gitignore`, v Gitu je jen šablona `.env.example` |
+| Testy nesmí sáhnout na reálné složky | pojistka `real_folders_stay_untouched` v `tests/conftest.py` (běží jen nad `tmp_path`) |
+| Citlivé archivní fondy mimo bezplatné trénování | pro neveřejné fondy používejte placenou úroveň API (viz níže) |
+
+> **Kam odcházejí data:** Každá fotka se posílá do Google (Gemini API) a podle zvoleného režimu i do Anthropic (Claude API). Bezplatná úroveň Gemini API smí data použít ke zlepšování produktů Google – pro neveřejné fondy používejte placenou úroveň. Před nahráním snímků vždy ověřte podmínky archivu, který je pořídil.
+
+## Instalace a spuštění
+
+Potřebujete Python 3.12 ([uv](https://docs.astral.sh/uv/)) a API klíče pro [Gemini](https://aistudio.google.com) a případně [Anthropic Claude](https://platform.claude.com).
 
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-cp .env.example .env    # doplňte klíče
+cp .env.example .env    # doplňte GEMINI_API_KEY (a případně ANTHROPIC_API_KEY)
 ```
 
-## Použití
-
-Fotky (JPG, PNG, WEBP, HEIC) dejte do složky `inbox/` a spusťte:
+Fotky (`JPG`, `PNG`, `WEBP`, `HEIC`) dejte do `inbox/` a spusťte:
 
 ```bash
 source .venv/bin/activate
 python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 ```
 
-| Přepínač | Význam |
+| Přepínač (`prepis.py`) | Význam |
 |---|---|
 | `--jazyk es` / `de` / `auto` | španělština / němčina (kurent) / jazyk určí model sám |
 | `--kontext "…"` | co o listině víte – místo, rok, typ, očekávaná jména; výrazně zlepšuje přepis |
@@ -40,30 +83,20 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 | `--jen-gemini` | celou pipeline (přepis, kontrolu i entity) pustit jen přes Gemini API |
 | `--usporny` | úspornější modely: `gemini-4-hydrogen` (`LOW`) + `claude-sonnet-5-5` (u `--jen-gemini` čistě Google `Hydrogen LOW` + `Flash` entity) |
 
-Ke každé fotce vzniknou v `hotovo/` dva soubory: `<název fotky>.json` se všemi daty (přepis, překlad, regest, osoby, místa, data, částky, archivní a fyzické znaky, kvalita fotky – vždy s citací z přepisu) a `<název fotky>.md`, čitelná podoba téhož. Fotky, které už mají `.json`, se při dalším spuštění přeskakují.
-
-Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/index.csv` i lokální HTML prohlížeč `hotovo/prohlizec.html` (obojí lze kdykoli znovu sestavit bez volání API přes `python rejstrik.py`, `python prohlizec.py`, `python prohlizec.py --web` pro spuštění jako lokální webovka v prohlížeči, `python export_md.py` pro obnovení `.md` souborů, nebo `python export_docx.py` pro export do Wordu `.docx`).
-
-### Korpusová databáze, síť vztahů a časová osa
-
-Ze všech zpracovaných `hotovo/*.json` lze jedním příkazem sestavit lokální SQLite databázi `hotovo/korpus.db` (s FTS5 fulltextem bez diakritiky, tabulkami entit, dat, částek a hran vztahů):
+### Práce s korpusem, RAG a exporty
 
 ```bash
 python vztahy.py               # levně doplní sémantické vztahy do starších hotovo/*.json přes ENTITY_MODEL (bez OCR)
-python korpus.py               # sestaví / přestaví hotovo/korpus.db
-python rag.py --jen-index      # inkrementálně spočítá embeddingy jen pro nové/změněné bloky
-python prohlizec.py --web      # spustí lokální webové rozhraní s API nad korpus.db
+python korpus.py               # sestaví / přestaví hotovo/korpus.db (včetně aplikace hotovo/aliasy.json)
+python rag.py --jen-index      # inkrementálně spočítá embeddingy jen pro nové nebo změněné bloky
+python rag.py --dotaz "Kdo psal z Vídně?"   # přímý GraphRAG dotaz z terminálu
+python prohlizec.py --web      # spustí lokální webové rozhraní s JSON API nad korpus.db
+python export_docx.py          # vyexportuje záznamy chronologicky do Wordu (hotovo/archivni_listiny.docx)
 ```
 
-Webové rozhraní `--web` nabízí čtyři pohledy:
-- **Listiny** – čtení přepisů vedle fotky + FTS5 fulltextové vyhledávání bez diakritiky.
-- **Síť vztahů** – interaktivní graf osob, míst a institucí se sémantickými predikáty na hranách (*„dluží 40 000 zl.“*, *„píše z“*), filtrem letopočtu, jazyka, typu vztahu i konkrétního predikátu, rozkliknutím hrany na listiny s přesnou citací a možností sloučit duplicitní varianty jmen do `hotovo/aliasy.json` (např. *Cardinal Dietrichstein* → *František z Ditrichštejna*).
-- **Časová osa & částky** – chronologický přehled dat vydání i zmíněných dat a souhrny částek podle měny, osoby a místa.
-- **Zeptej se archivu** – RAG chat nad korpusem (hybridní vyhledávání: FTS5 + vektorová podobnost přes Gemini Embedding API + související uzly z grafu). Model odpovídá výhradně z nalezených pasáží a vkládá klikací citace `[soubor.jpg:ř.X]`, které otevřou konkrétní listinu na daném řádku. Dotaz lze položit i z příkazové řádky přes `python rag.py --dotaz "Kdo psal z Vídně?"`.
+### Dávkový režim a náklady (−50 % ceny API)
 
-Slovník `hotovo/aliasy.json` lze upravovat přímo z webu (tlačítko sloučení v síti vztahů) nebo ručně jako JSON (`{"person": {"staré jméno": "sjednocené jméno"}, "place": {...}, "organization": {...}}`); při dalším spuštění `python korpus.py` se aliasy automaticky promítnou do databáze.
-
-Pro větší dávky (Gemini i Claude Batch API, sleva ~50 %) slouží dávkový běh:
+Pro větší dávky slouží `davka.py` přes Gemini Batch API a Anthropic Message Batches (50% sleva):
 
 ```bash
 python davka.py odeslat --jazyk es --jen-gemini --usporny   # čistě Google
@@ -72,30 +105,35 @@ python davka.py stav
 python davka.py pokracovat
 ```
 
-Zpracování má tři volání: Gemini přepíše fotku, Claude Opus přepis zkontroluje proti fotce a přeloží, levný Claude Haiku pak z hotového textu vytáhne osoby, místa a data.
-
-Každý výsledek uvádí spotřebu tokenů a cenu; vše se navíc zapisuje do `hotovo/naklady.csv` a na konci běhu se vypíše souhrn s odhadem pro 1000 stran. Ceník je v `naklady.py`.
-
-Prompty jsou v `prompts/` a ladí se tam, ne v kódu. Modely se nastavují v `.env` (`GEMINI_MODEL`, `CLAUDE_MODEL`, `ENTITY_MODEL`).
+- Při živém ověření na španělském účetním výkazu v čistě Google úsporném režimu (`--jen-gemini --usporny`) vyšla 1 strana na **~0,0325 USD v dávce** (odhad **33 USD za 1 000 stran**) oproti **0,0589 USD** při přímém volání.
+- Spotřeba tokenů a cena každé strany se průběžně ukládají do `hotovo/naklady.csv` (ceník je v `naklady.py`). Modely i prompty se konfigurují v `.env` a v `prompts/*.md`.
 
 ## Testy
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-pytest            # bez API, zdarma, pár sekund
-pytest -m live    # skutečná API na umělých stránkách, stojí jednotky centů
+pytest            # 101 offline testů, zdarma, bez API
+pytest -m live    # skutečná API na umělých stránkách (jen na výslovné spuštění)
 ```
 
-Testy běží v dočasných složkách a skutečné `inbox/` a `hotovo/` nikdy nemění – hlídá to pojistka v `tests/conftest.py`.
+## Přehled repozitáře
 
-## Kam odcházejí data
-
-Každá fotka se posílá do Google (Gemini API) a do Anthropic (Claude API). Bezplatná úroveň Gemini API smí data použít ke zlepšování produktů Google – pro neveřejné fondy používejte placenou úroveň. Před nahráním snímků ověřte podmínky archivu, který je pořídil.
+| Cesta | Účel |
+|---|---|
+| `prepis.py`, `modely.py`, `struktura.py` | hlavní pipeline, volání API, zmenšení pro Claude a Pydantic schémata |
+| `davka.py`, `naklady.py` | dávkové zpracování (Gemini + Anthropic Batch API) a sledování nákladů |
+| `vztahy.py`, `korpus.py`, `rag.py` | zpětné vztahy, SQLite korpus s FTS5 a grafem, inkrementální embeddingy a GraphRAG |
+| `prohlizec.py`, `sablony/` | statický HTML prohlížeč a lokální `--web` server (Listiny, Síť, Časová osa, RAG) |
+| `export_docx.py`, `export_md.py`, `rejstrik.py` | export do Wordu (`.docx`), obnova `.md` a chronologický rejstřík `index.csv` |
+| `prompts/*.md` | systémové prompty pro přepis, kontrolu, entity/vztahy a RAG odpovědi |
+| `scripts/` | generátory SVG schématu architektury a bez-fotkových infografik |
+| `examples/ukazka-vystupu.md` | smyšlený ukázkový výstup bez archivních fotografií |
+| `tests/` | offline i live testy s izolací reálných složek |
 
 ## Omezení
 
-- Kvalita na skutečném rukopisu ze 17. století zatím není změřená; kurent bude těžší než španělština.
-- Silnější modely Gemini nejsou na bezplatné úrovni dostupné.
+- Kvalita na rozsáhlejším souboru skutečných rukopisů ze 17. století (zejména německého kurentu) se teprve bude měřit proti ručním kontrolním přepisům v `ground_truth/`.
+- Silnější modely Gemini (`gemini-4-carbon`) nejsou na bezplatné úrovni API dostupné.
 
 ## Licence
 

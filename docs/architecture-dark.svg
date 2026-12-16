@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="632" viewBox="0 0 1200 632" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, uložení do hotovo/ včetně SQLite korpus.db a zobrazení v prohlížeči nebo exportu do Wordu.">
+<rect width="1200" height="632" rx="16" fill="#0d1117"/>
+<rect x="36" y="72" width="250" height="144" rx="12" fill="#2b2110" stroke="#8a671a"/>
+<g transform="translate(52 88)" fill="none" stroke="#e3b341" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#e3b341"><rect x="3.5" y="8.5" width="13" height="10" rx="2"/><path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5M10 12.5v2"/></g>
+<text x="80" y="103" font-size="15" font-weight="600" fill="#e3b341" text-anchor="start">inbox/ (lokálně)</text>
+<text x="52" y="130" font-size="12.5" font-weight="400" fill="#e3b341" text-anchor="start">Fotky listin (JPG, PNG, HEIC)</text>
+<text x="52" y="149" font-size="12.5" font-weight="400" fill="#e3b341" text-anchor="start">Nikdy neodchází do Gitu (.gitignore)</text>
+<text x="52" y="168" font-size="12.5" font-weight="400" fill="#e3b341" text-anchor="start">Zůstávají beze změny</text>
+<rect x="36" y="350" width="250" height="202" rx="12" fill="#161b22" stroke="#30363d"/>
+<g transform="translate(52 366)" fill="none" stroke="#e0a96d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#e0a96d"><rect x="1.5" y="3" width="17" height="14" rx="2.5"/><path d="M1.5 7.5h17"/><circle cx="4.5" cy="5.25" r=".7" fill="currentColor" stroke="none"/><circle cx="6.8" cy="5.25" r=".7" fill="currentColor" stroke="none"/></g>
+<text x="80" y="381" font-size="15" font-weight="600" fill="#e6edf3" text-anchor="start">Web a exporty</text>
+<text x="52" y="408" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">prohlizec.py --web (lokální API):</text>
+<text x="52" y="427" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">• Listiny + FTS5 fulltext</text>
+<text x="52" y="446" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">• Síť vztahů a aliasy</text>
+<text x="52" y="465" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">• Časová osa a částky</text>
+<text x="52" y="484" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">• GraphRAG „Zeptej se archivu“</text>
+<text x="52" y="503" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">• Export: Word (.docx), .md, .csv</text>
+<rect x="356" y="34" width="474" height="568" rx="16" fill="#11161d" stroke="#30363d" stroke-width="1.5"/>
+<text x="378" y="65" font-size="15.5" font-weight="700" fill="#e6edf3" text-anchor="start">Tvůj počítač · Python 3.12</text>
+<text x="582" y="65" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">· klíče jen v .env</text>
+<rect x="378" y="84" width="430" height="196" rx="12" fill="#161b22" stroke="#30363d"/>
+<g transform="translate(394 100)" fill="none" stroke="#e0a96d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#e0a96d"><circle cx="10" cy="10" r="3"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></g>
+<text x="422" y="115" font-size="15" font-weight="600" fill="#e6edf3" text-anchor="start">Zpracování a indexace</text>
+<text x="792" y="115" font-size="11.5" font-weight="400" fill="#9198a1" text-anchor="end">prompts/*.md + struktura.py</text>
+<rect x="394" y="134" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="490.0" y="153.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">prepis.py / davka.py</text>
+<rect x="600" y="134" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="696.0" y="153.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">vztahy.py</text>
+<rect x="394" y="174" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="490.0" y="193.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">korpus.py</text>
+<rect x="600" y="174" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="696.0" y="193.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">rag.py</text>
+<rect x="394" y="214" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="490.0" y="233.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">export_docx.py</text>
+<rect x="600" y="214" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="696.0" y="233.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">rejstrik.py / export_md.py</text>
+<text x="394" y="265" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">Dávkové API šetří 50 % ceny · testy běží jen v tmp_path</text>
+<rect x="378" y="324" width="430" height="252" rx="12" fill="#161b22" stroke="#30363d"/>
+<g transform="translate(394 340)" fill="none" stroke="#e0a96d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#e0a96d"><ellipse cx="10" cy="4.5" rx="7" ry="2.75"/><path d="M3 4.5v11c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75v-11M3 10c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75"/></g>
+<text x="422" y="355" font-size="15" font-weight="600" fill="#e6edf3" text-anchor="start">hotovo/ (jen lokálně, v .gitignore)</text>
+<text x="394" y="384" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">Zdroj pravdy: ke každé listině JSON + čitelný Markdown</text>
+<rect x="394" y="398" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="490.0" y="417.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">&lt;listina&gt;.json + .md</text>
+<rect x="600" y="398" width="192" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="696.0" y="417.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">aliasy.json + naklady.csv</text>
+<rect x="394" y="444" width="398" height="30" rx="7" fill="#271d14" stroke="#6e4923"/>
+<text x="593.0" y="463.5" font-size="12" font-weight="500" fill="#e0a96d" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">korpus.db  (SQLite + FTS5 + graf + embeddingy)</text>
+<text x="394" y="496" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">• FTS5 fulltext bez diakritiky přes překlad, regest a entity</text>
+<text x="394" y="516" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">• Uzly a hrany vztahů „kdo – jak – komu“ s citacemi</text>
+<text x="394" y="536" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">• Kosinová podobnost přes numpy (bez externího serveru)</text>
+<text x="394" y="556" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">• Obnovitelné kdykoli znovu bez volání placených API</text>
+<rect x="906" y="72" width="258" height="198" rx="12" fill="#161b22" stroke="#30363d"/>
+<g transform="translate(922 88)" fill="none" stroke="#6ec284" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#6ec284"><path d="M10 1.5c.6 4.4 2.6 6.9 7.5 8.5-4.9 1.6-6.9 4.1-7.5 8.5-.6-4.4-2.6-6.9-7.5-8.5 4.9-1.6 6.9-4.1 7.5-8.5z"/></g>
+<text x="950" y="103" font-size="15" font-weight="600" fill="#e6edf3" text-anchor="start">Google Gemini API</text>
+<text x="922" y="130" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">1. Hrubý přepis fotky (HIGH)</text>
+<text x="922" y="149" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">2. Volitelně celá pipeline</text>
+<text x="922" y="168" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">   (--jen-gemini / --usporny)</text>
+<text x="922" y="187" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">3. Dávkové API (−50 % ceny)</text>
+<text x="922" y="206" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">4. Embeddingy pro GraphRAG</text>
+<text x="922" y="225" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">   a rychlá odpověď (/api/ask)</text>
+<rect x="906" y="318" width="258" height="188" rx="12" fill="#161b22" stroke="#30363d"/>
+<g transform="translate(922 334)" fill="none" stroke="#6ec284" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#6ec284"><path d="M10 1.5c.6 4.4 2.6 6.9 7.5 8.5-4.9 1.6-6.9 4.1-7.5 8.5-.6-4.4-2.6-6.9-7.5-8.5 4.9-1.6 6.9-4.1 7.5-8.5z"/></g>
+<text x="950" y="349" font-size="15" font-weight="600" fill="#e6edf3" text-anchor="start">Anthropic Claude API</text>
+<text x="922" y="376" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">1. Kontrola přepisu proti fotce,</text>
+<text x="922" y="395" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">   rozepsání zkratek a překlad</text>
+<text x="922" y="414" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">   (Opus / Sonnet)</text>
+<text x="922" y="433" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">2. Entity, částky, data a vztahy</text>
+<text x="922" y="452" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">   jen nad textem (Haiku)</text>
+<text x="922" y="471" font-size="12.5" font-weight="400" fill="#9198a1" text-anchor="start">3. Message Batches (−50 % ceny)</text>
+<path d="M286 144H370" stroke="#c58f58" stroke-width="1.6" fill="none"/>
+<path d="M370 139.5L378 144L370 148.5z" fill="#c58f58"/>
+<circle cx="322" cy="144" r="10" fill="#b87939"/>
+<text x="322" y="148" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="322" y="126" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">fotky</text>
+<path d="M808 148H898" stroke="#c58f58" stroke-width="1.6" fill="none"/>
+<path d="M898 143.5L906 148L898 152.5z" fill="#c58f58"/>
+<circle cx="868" cy="148" r="10" fill="#b87939"/>
+<text x="868" y="152" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="868" y="114" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">přepis,</text>
+<text x="868" y="129" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">RAG</text>
+<path d="M808 214L844 214V386H898" stroke="#c58f58" stroke-width="1.6" fill="none"/>
+<path d="M898 381.5L906 386L898 390.5z" fill="#c58f58"/>
+<circle cx="844" cy="300" r="10" fill="#b87939"/>
+<text x="844" y="304" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="858" y="297" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">kontrola,</text>
+<text x="858" y="312" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">entity</text>
+<path d="M593 280V316" stroke="#c58f58" stroke-width="1.6" fill="none"/>
+<path d="M588.5 316L593 324L597.5 316z" fill="#c58f58"/>
+<circle cx="593" cy="300" r="10" fill="#b87939"/>
+<text x="593" y="304" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="610" y="304" font-size="12" font-weight="400" fill="#9198a1" text-anchor="start">zápis a index</text>
+<path d="M378 450H294" stroke="#c58f58" stroke-width="1.6" fill="none"/>
+<path d="M294 445.5L286 450L294 454.5z" fill="#c58f58"/>
+<circle cx="322" cy="450" r="10" fill="#b87939"/>
+<text x="322" y="454" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="322" y="416" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">JSON API,</text>
+<text x="322" y="431" font-size="12" font-weight="400" fill="#9198a1" text-anchor="middle">export</text>
+</svg>
