@@ -150,6 +150,7 @@
       <option value="photo">Fotku je třeba dofotit</option>
     </select>
   </div>
+  <button id="btn-export-docx" class="small hidden" type="button" title="Stáhnout všechny listiny jako Word (.docx)">Word (.docx)</button>
 </header>
 
 <main id="view-docs">
@@ -276,6 +277,11 @@ fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), ren
 fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
 fillSelect("f-year", "Rok: vše", records.map(year), renderList);
 $("f-flag").onchange = renderList;
+const exportAllBtn = $("btn-export-docx");
+if (IS_WEB && records.length && exportAllBtn) {
+  exportAllBtn.classList.remove("hidden");
+  exportAllBtn.onclick = () => { location.href = "/api/export.docx"; };
+}
 $("q").oninput = () => {
   if (!IS_WEB) { renderList(); return; }
   clearTimeout(searchTimer);
@@ -477,7 +483,17 @@ function table(headers, rows, quoteColumn, onQuote, lineColumn) {
 function renderDetail(r) {
   const a = r.analysis, e = r.entities, d = $("detail");
   d.replaceChildren(); d.scrollTop = 0;
-  d.append(el("h2", "", `${a.document_type}${author(r) ? " – " + author(r) : ""}`));
+  const headRow = el("div");
+  headRow.style.cssText = "display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;";
+  headRow.append(el("h2", "", `${a.document_type}${author(r) ? " – " + author(r) : ""}`));
+  if (IS_WEB) {
+    const oneDocx = el("button", "small", "Stáhnout .docx");
+    oneDocx.type = "button";
+    oneDocx.title = "Exportovat tuto listinu do Wordu (.docx)";
+    oneDocx.onclick = () => { location.href = `/api/export.docx?image=${encodeURIComponent(r.image)}`; };
+    headRow.append(oneDocx);
+  }
+  d.append(headRow);
   const place = e.place_of_issue.name_as_written ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}` : "místo neuvedeno";
   d.append(el("div", "sub", `${title(r)} · ${place} · ${a.language}, ${a.script} · ${r.image}`));
 

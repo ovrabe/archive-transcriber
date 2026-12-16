@@ -8,8 +8,10 @@ Spuštění:  python prohlizec.py [--web]
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
+import re
 import sys
 import threading
 import webbrowser
@@ -21,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from dotenv import load_dotenv
 
+import export_docx
 import korpus
 import modely
 import rag
@@ -120,15 +123,41 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         output_dir: Path | None = None,
         db_path: Path | None = None,
         db_lock: threading.Lock | None = None,
+        allowed_roots: tuple[Path, ...] = (),
+        viewer_rel: str = "",
         **kwargs,
     ):
         self.output_dir = output_dir
         self.db_path = db_path
         self.db_lock = db_lock
+        self.allowed_roots = allowed_roots
+        self.viewer_rel = viewer_rel
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *args):
         pass
+
+    def _is_allowed_static_file(self, target: Path) -> bool:
+        try:
+            resolved = target.resolve()
+        except OSError:
+            return False
+        if not resolved.is_file():
+            return False
+        return any(resolved.is_relative_to(root) for root in self.allowed_roots)
+
+    def _guard_static_request(self) -> bool:
+        parsed = urlsplit(self.path)
+        if parsed.path == "/" and self.viewer_rel:
+            self.send_response(302)
+            self.send_header("Location", f"/{self.viewer_rel}")
+            self.end_headers()
+            return False
+        local_path = Path(self.translate_path(self.path))
+        if not self._is_allowed_static_file(local_path):
+            self.send_error(403, "Pristup odepren")
+            return False
+        return True
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -139,10 +168,42 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_docx(self, params: dict) -> None:
+        assert self.output_dir is not None
+        records = rejstrik.load_records(self.output_dir)
+        image_filter = (params.get("image") or [""])[0].strip()
+        filename = "archivni_listiny.docx"
+        if image_filter:
+            records = [r for r in records if r.get("image") == image_filter]
+            ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(image_filter).stem).strip("._") or "listina"
+            filename = f"{ascii_stem}.docx"
+        if not records:
+            self._send_json(404, {"error": "Žádný záznam pro export do Wordu."})
+            return
+        buf = io.BytesIO()
+        export_docx.render_docx(records).save(buf)
+        data = buf.getvalue()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_HEAD(self):
+        parsed = urlsplit(self.path)
+        if parsed.path.startswith("/api/"):
+            self._send_json(405, {"error": "Použij GET nebo POST."})
+            return
+        if self._guard_static_request():
+            super().do_HEAD()
+
     def do_GET(self):
         parsed = urlsplit(self.path)
         if not parsed.path.startswith("/api/"):
-            super().do_GET()
+            if self._guard_static_request():
+                super().do_GET()
             return
         if self.output_dir is None or self.db_path is None:
             self._send_json(503, {"error": "Korpusové API není inicializované."})
@@ -150,6 +211,9 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
         params = parse_qs(parsed.query)
         try:
+            if parsed.path == "/api/export.docx":
+                self._send_docx(params)
+                return
             if parsed.path == "/api/search":
                 payload = korpus.search_corpus(
                     self.db_path,
@@ -268,10 +332,16 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             self._send_json(503, {"error": f"Chyba RAG dotazu: {exc}"})
 
 
-def create_web_server(output_dir: Path, inbox_dir: Path, port: int = 8765) -> tuple[ThreadingHTTPServer, str]:
+def create_web_server(
+    output_dir: Path,
+    inbox_dir: Path,
+    port: int = 8765,
+    host: str = "127.0.0.1",
+) -> tuple[ThreadingHTTPServer, str]:
     """Sestaví korpus.db a vytvoří lokální HTTP server s JSON API."""
     load_dotenv()
     out_resolved = output_dir.resolve()
+    inbox_resolved = inbox_dir.resolve()
     db_path = out_resolved / korpus.DB_FILENAME
     korpus.build_corpus(out_resolved, db_path=db_path)
 
@@ -283,17 +353,27 @@ def create_web_server(output_dir: Path, inbox_dir: Path, port: int = 8765) -> tu
         output_dir=out_resolved,
         db_path=db_path,
         db_lock=db_lock,
+        allowed_roots=(out_resolved, inbox_resolved),
+        viewer_rel=page_rel,
     )
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = ThreadingHTTPServer((host, port), handler)
     actual_port = server.server_address[1]
-    url = f"http://127.0.0.1:{actual_port}/{page_rel}"
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{display_host}:{actual_port}/{page_rel}"
     return server, url
 
 
-def serve_viewer(output_dir: Path, inbox_dir: Path, port: int = 8765, open_browser: bool = True) -> None:
+def serve_viewer(
+    output_dir: Path,
+    inbox_dir: Path,
+    port: int = 8765,
+    open_browser: bool = True,
+    host: str = "127.0.0.1",
+) -> None:
     """Spustí lokální HTTP server pro prohlížeč tak, aby fungovaly i obrázky v inbox/ a JSON API."""
-    server, url = create_web_server(output_dir, inbox_dir, port=port)
-    print(f"Webový prohlížeč běží na: {url}  (ukončíš přes Ctrl+C)", flush=True)
+    server, url = create_web_server(output_dir, inbox_dir, port=port, host=host)
+    bind_note = f" (naslouchá na {host})" if host != "127.0.0.1" else ""
+    print(f"Webový prohlížeč běží na: {url}{bind_note}  (ukončíš přes Ctrl+C)", flush=True)
     if open_browser:
         try:
             webbrowser.open(url)
@@ -312,6 +392,7 @@ def main(argv: list = None) -> int:
     parser.add_argument("--inbox", type=Path, default=PROJECT_DIR / "inbox", help="složka s fotkami")
     parser.add_argument("--vystup", type=Path, default=PROJECT_DIR / "hotovo", help="složka s výsledky .json")
     parser.add_argument("--web", action="store_true", help="spustí lokální webový server a otevře prohlížeč")
+    parser.add_argument("--host", default="127.0.0.1", help="adresa pro --web (výchozí 127.0.0.1, pro síť 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="port pro --web (výchozí 8765, 0 = automatický)")
     parser.add_argument("--neotvirej", action="store_true", help="u --web jen vypíše URL a neotevře okno prohlížeče")
     args = parser.parse_args(argv)
@@ -324,7 +405,7 @@ def main(argv: list = None) -> int:
     print(f"✓ {page_path} ({len(records)} stran)"
           + (f", u {missing_photos} chybí fotka v {args.inbox.name}/" if missing_photos else ""))
     if args.web:
-        serve_viewer(args.vystup, args.inbox, port=args.port, open_browser=not args.neotvirej)
+        serve_viewer(args.vystup, args.inbox, port=args.port, open_browser=not args.neotvirej, host=args.host)
     return 0
 
 

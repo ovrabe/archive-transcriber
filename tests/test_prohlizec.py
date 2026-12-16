@@ -4,6 +4,9 @@ Chování v prohlížeči (hledání bez diakritiky, otáčení fotky, skok z ci
 se ručně ověřilo v prohlížeči; tady se hlídá, že stránka vznikne správně a nic ji nerozbije.
 """
 import json
+import threading
+import urllib.error
+import urllib.request
 
 import prohlizec
 from conftest import make_image, sample_analysis, sample_entities
@@ -95,6 +98,7 @@ def test_viewer_includes_rotation_memory_and_shortcuts(folders):
     assert "line-row" in page
     assert "tab-badge" in page
     assert "copy-btn" in page
+    assert "btn-export-docx" in page
     assert page.count("</script>") == 2
 
 
@@ -137,12 +141,60 @@ def test_web_root_and_cli_web_flag(folders, monkeypatch):
     monkeypatch.setattr(
         prohlizec,
         "serve_viewer",
-        lambda out, inb, port, open_browser: called.update(
-            {"out": out, "inb": inb, "port": port, "open": open_browser}
+        lambda out, inb, port, open_browser, host="127.0.0.1": called.update(
+            {"out": out, "inb": inb, "port": port, "open": open_browser, "host": host}
         ),
     )
-    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output), "--web", "--port", "9001", "--neotvirej"]) == 0
-    assert called == {"out": output, "inb": inbox, "port": 9001, "open": False}
+    assert prohlizec.main(["--inbox", str(inbox), "--vystup", str(output), "--web", "--host", "0.0.0.0", "--port", "9001", "--neotvirej"]) == 0
+    assert called == {"out": output, "inb": inbox, "port": 9001, "open": False, "host": "0.0.0.0"}
+
+
+def test_web_server_blocks_secret_files_and_exports_docx(folders, tmp_path):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox / "listina.jpg")
+    write_record(output, "listina.jpg")
+    prohlizec.write_viewer(output, inbox)
+    secret = tmp_path / ".env"
+    secret.write_text("GEMINI_API_KEY=tajny_klic\n", encoding="utf-8")
+
+    server, url = prohlizec.create_web_server(output, inbox, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = url.rsplit("/", 2)[0]
+    try:
+        try:
+            urllib.request.urlopen(f"{base_url}/.env")
+            raise AssertionError("Přístup k .env mimo inbox/ a hotovo/ musí selhat.")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+
+        try:
+            urllib.request.urlopen(f"{base_url}/vystup/")
+            raise AssertionError("Výpis adresáře musí být zakázán.")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+
+        with urllib.request.urlopen(f"{base_url}/inbox/listina.jpg") as resp:
+            assert resp.status == 200
+
+        with urllib.request.urlopen(f"{base_url}/api/export.docx") as resp:
+            assert resp.status == 200
+            assert "wordprocessingml" in resp.headers.get("Content-Type", "")
+            assert resp.read().startswith(b"PK\x03\x04")
+
+        with urllib.request.urlopen(f"{base_url}/api/export.docx?image=listina.jpg") as resp:
+            assert resp.status == 200
+            assert resp.read().startswith(b"PK\x03\x04")
+
+        try:
+            urllib.request.urlopen(f"{base_url}/api/export.docx?image=neexistuje.jpg")
+            raise AssertionError("Neexistující záznam má vrátit 404.")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_prepis_updates_prohlizec_html(fake_api, folders):
