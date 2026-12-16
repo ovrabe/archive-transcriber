@@ -81,6 +81,7 @@ def sample_entities(**changes):
         "amounts": [{"as_written": "60 U fl.", "value": 60000, "currency": "zlaté", "meaning": "roční příjem",
                      "quote": "Delos 60 U fl.", "uncertain": False}],
         "topics": ["nevyplacená penze"],
+        "relations": [],
     }
     data.update(changes)
     return struktura.TextEntities.model_validate(data)

@@ -9,6 +9,7 @@
   };
 
   const EDGE_COLORS = {
+    semanticky: "#7a3e65",
     pisatel_adresat: "#8a5a2b",
     misto_vydani: "#3d6b35",
     ko_vyskyt: "#b8ae9f",
@@ -285,7 +286,8 @@
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
-        const ideal = (e.relation === "ko_vyskyt" ? 135 : 108) + Math.min(40, (e.weight || 1) * 6);
+        const baseIdeal = e.relation === "ko_vyskyt" ? 138 : (e.predicate ? 132 : 108);
+        const ideal = baseIdeal + Math.min(40, (e.weight || 1) * 6);
         const k = e.relation === "ko_vyskyt" ? 0.025 : 0.045;
         const force = (dist - ideal) * k * alpha;
         const fx = (dx / dist) * force;
@@ -364,13 +366,21 @@
       for (let i = 0; i < this.edges.length; i += 1) {
         const edge = this.edges[i];
         const { p1, p2, cx, cy } = this._edgeControlPoint(edge);
+        const midX = edge.curveOffset ? (0.25 * p1.x + 0.5 * cx + 0.25 * p2.x) : ((p1.x + p2.x) / 2);
+        const midY = edge.curveOffset ? (0.25 * p1.y + 0.5 * cy + 0.25 * p2.y) : ((p1.y + p2.y) / 2);
+        if (edge.predicate && this.scale >= 0.42 && Math.abs(sx - midX) <= 44 && Math.abs(sy - midY) <= 11) {
+          const labelDist = Math.hypot((sx - midX) * 0.25, sy - midY);
+          if (labelDist < bestDist) {
+            bestDist = labelDist;
+            best = edge;
+            continue;
+          }
+        }
         let dist;
         if (!edge.curveOffset) {
           dist = pointToSegmentDist(sx, sy, p1.x, p1.y, p2.x, p2.y);
         } else {
           // Aproximace kvadratické Bézierovy křivky dvěma úsečkami (včetně vrcholu uprostřed).
-          const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
-          const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
           dist = Math.min(
             pointToSegmentDist(sx, sy, p1.x, p1.y, midX, midY),
             pointToSegmentDist(sx, sy, midX, midY, p2.x, p2.y)
@@ -441,6 +451,56 @@
           ctx.closePath();
           ctx.fill();
         }
+        ctx.restore();
+      });
+
+      // Popisky predikátů na hranách
+      this.edges.forEach((edge) => {
+        const isFocusedEdge = this.selectedEdgeId === edge.id || this.hoverEdge === edge;
+        const isActiveEdge = isFocusedEdge ||
+          Boolean(this.selectedNodeId && (edge.source === this.selectedNodeId || edge.target === this.selectedNodeId));
+        const showLabel = isFocusedEdge || (Boolean(edge.predicate) && (isActiveEdge || (!hasSelection && this.scale >= 0.42)));
+        if (!showLabel) return;
+
+        const rawText = edge.predicate || edge.relation_label || "";
+        if (!rawText) return;
+
+        const { p1, p2, cx, cy } = this._edgeControlPoint(edge);
+        const midX = edge.curveOffset ? (0.25 * p1.x + 0.5 * cx + 0.25 * p2.x) : ((p1.x + p2.x) / 2);
+        const midY = edge.curveOffset ? (0.25 * p1.y + 0.5 * cy + 0.25 * p2.y) : ((p1.y + p2.y) / 2);
+        const baseColor = EDGE_COLORS[edge.relation] || "#999";
+
+        const maxLen = isFocusedEdge ? 42 : 26;
+        const clipped = rawText.length > maxLen ? `${rawText.slice(0, maxLen - 1)}…` : rawText;
+        const suffix = (edge.uncertain && !clipped.includes("[?]")) ? " [?]" : "";
+        const label = clipped + suffix;
+
+        ctx.save();
+        const fontSize = Math.max(9.5, Math.min(12.5, 10.5 * Math.pow(this.scale, 0.2)));
+        ctx.font = `${isFocusedEdge ? "600" : "500"} ${fontSize.toFixed(1)}px -apple-system, "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(label).width;
+        const padX = 5;
+        const bh = fontSize + 5;
+        const bx = midX - tw / 2 - padX;
+        const by = midY - bh / 2;
+        const bw = tw + padX * 2;
+
+        ctx.fillStyle = isFocusedEdge ? "rgba(255, 255, 255, 0.97)" : "rgba(250, 247, 241, 0.91)";
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = isFocusedEdge ? 1.3 : 0.8;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(bx, by, bw, bh, 4);
+        } else {
+          ctx.rect(bx, by, bw, bh);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = edge.relation === "semanticky" ? "#5a2949" : "#3f3830";
+        ctx.fillText(label, midX, midY + 0.5);
         ctx.restore();
       });
 
@@ -572,8 +632,11 @@
           this.tooltip.style.top = `${Math.max(8, pos.y - 26)}px`;
           this.tooltip.style.display = "block";
         } else if (he) {
-          this.tooltip.textContent = `${he.source_label} — ${he.target_label} (${he.relation_label}, ${he.weight}×)`;
-          this.tooltip.style.left = `${Math.min(this.width - 220, pos.x + 12)}px`;
+          const arrow = he.directed ? "→" : "—";
+          const firstQuote = he.documents && he.documents[0] && he.documents[0].quote;
+          const quotePart = firstQuote ? ` · „${firstQuote.length > 46 ? firstQuote.slice(0, 45) + "…" : firstQuote}“` : "";
+          this.tooltip.textContent = `${he.source_label} ${arrow} ${he.target_label} (${he.relation_label}, ${he.weight}×)${quotePart}`;
+          this.tooltip.style.left = `${Math.min(this.width - 260, pos.x + 12)}px`;
           this.tooltip.style.top = `${Math.max(8, pos.y - 26)}px`;
           this.tooltip.style.display = "block";
         } else {

@@ -31,6 +31,7 @@ def _write_record(
     dates_mentioned: list | None = None,
     amounts: list | None = None,
     topics: list | None = None,
+    relations: list | None = None,
 ):
     analysis = sample_analysis(
         language=language,
@@ -57,6 +58,8 @@ def _write_record(
         entities["amounts"] = amounts
     if topics is not None:
         entities["topics"] = topics
+    if relations is not None:
+        entities["relations"] = relations
 
     record = {
         "image": image,
@@ -439,6 +442,111 @@ def test_web_server_api_endpoints_and_alias_merge(folders):
 
         st_404, _ = _http_json(f"{base_url}/api/neexistuje")
         assert st_404 == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_semantic_relations_in_corpus_and_api_graph(folders):
+    inbox, output = folders
+    output.mkdir()
+    make_image(inbox / "listina1.jpg")
+    _seed_sample_corpus(output)
+
+    # Přidáme sémantické vztahy do obou listin (včetně odkazu přes dobový zápis a alias).
+    rec1_path = output / "listina1.json"
+    rec1 = json.loads(rec1_path.read_text(encoding="utf-8"))
+    rec1["entities"]["relations"] = [
+        {
+            "subject": "Cardinal Dietrichstein",
+            "subject_type": "person",
+            "predicate": "žádá o vyplacení penze",
+            "object": "Baron de Lambeye",
+            "object_type": "person",
+            "quote": "Cardinal Dietrichstein al Baron de Lambeye",
+            "uncertain": False,
+        },
+        {
+            "subject": "Baron de Lambeye",
+            "subject_type": "person",
+            "predicate": "sídlí v",
+            "object": "Bruselas",
+            "object_type": "place",
+            "quote": "en Bruselas",
+            "uncertain": True,
+        },
+    ]
+    rec1_path.write_text(json.dumps(rec1, ensure_ascii=False), encoding="utf-8")
+
+    rec2_path = output / "listina2.json"
+    rec2 = json.loads(rec2_path.read_text(encoding="utf-8"))
+    rec2["entities"]["relations"] = [
+        {
+            "subject": "Böhemische Cammer",
+            "subject_type": "organization",
+            "predicate": "dluží 400 tolarů",
+            "object": "František z Ditrichštejna",
+            "object_type": "person",
+            "quote": "An Fürst František z Ditrichštejna a Böhemische Cammer",
+            "uncertain": False,
+        }
+    ]
+    rec2_path.write_text(json.dumps(rec2, ensure_ascii=False), encoding="utf-8")
+
+    # Alias sjednotí Cardinal Dietrichstein -> František z Ditrichštejna i v sémantických hranách.
+    (output / "aliasy.json").write_text(
+        json.dumps({"person": {"Cardinal Dietrichstein": "František z Ditrichštejna"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    prohlizec.write_viewer(output, inbox)
+    server, page_url = prohlizec.create_web_server(output, inbox, port=0)
+    base_url = page_url.rsplit("/", 2)[0]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1) Filtr jen na sémantické vztahy přes /api/graph?relations=semanticky
+        st, sem_graph = _http_json(f"{base_url}/api/graph?relations=semanticky")
+        assert st == 200
+        assert set(sem_graph["meta"]["predicates"]) == {
+            "dluží 400 tolarů",
+            "sídlí v",
+            "žádá o vyplacení penze",
+        }
+        assert len(sem_graph["edges"]) == 3
+        assert all(e["relation"] == "semanticky" and e["directed"] is True for e in sem_graph["edges"])
+
+        by_pred = {e["predicate"]: e for e in sem_graph["edges"]}
+        penze_edge = by_pred["žádá o vyplacení penze"]
+        assert penze_edge["source_label"] == "František z Ditrichštejna"
+        assert penze_edge["target_label"] == "Lambeye, Baron de"
+        assert penze_edge["relation_label"] == "žádá o vyplacení penze"
+        assert penze_edge["documents"][0]["quote"] == "Cardinal Dietrichstein al Baron de Lambeye"
+
+        brusel_edge = by_pred["sídlí v"]
+        assert brusel_edge["source_label"] == "Lambeye, Baron de"
+        assert brusel_edge["target_label"] == "Brusel"
+        assert brusel_edge["uncertain"] is True
+        assert brusel_edge["documents"][0]["quote"] == "en Bruselas"
+
+        # Mezi Lambeye a Bruselem vznikla přímá sémantická hrana -> nesmí tam být duplicitní ko_vyskyt.
+        _, all_graph = _http_json(f"{base_url}/api/graph")
+        cooc_pairs = {
+            frozenset([e["source_label"], e["target_label"]])
+            for e in all_graph["edges"]
+            if e["relation"] == "ko_vyskyt"
+        }
+        assert frozenset(["Lambeye, Baron de", "Brusel"]) not in cooc_pairs
+
+        # 2) Filtr podle konkrétního predikátu (bez diakritiky) zúží hrany i uzly
+        st, debt_graph = _http_json(f"{base_url}/api/graph?predicate=dluzi%20400")
+        assert st == 200
+        assert len(debt_graph["edges"]) == 1
+        assert debt_graph["edges"][0]["predicate"] == "dluží 400 tolarů"
+        assert debt_graph["edges"][0]["source_label"] == "Česká komora"
+        assert debt_graph["edges"][0]["target_label"] == "František z Ditrichštejna"
+        assert {n["label"] for n in debt_graph["nodes"]} == {"Česká komora", "František z Ditrichštejna"}
     finally:
         server.shutdown()
         server.server_close()

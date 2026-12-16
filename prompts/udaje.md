@@ -14,3 +14,4 @@ Pole:
 - `dates_mentioned`: další data v textu (lhůty, počátky plateb, odkazy na dřívější listiny); `meaning` česky.
 - `amounts`: částky a množství s měnou či jednotkou; `value` jen když je hodnota jasná (60 U = 60000).
 - `topics`: 2–6 klíčových témat česky (např. „nevyplacená penze“).
+- `relations`: konkrétní sémantické vztahy „kdo – jak – komu/čemu“ výslovně doložené v textu mezi osobami (`person`), místy (`place`) a institucemi (`organization`). Do `subject` a `object` piš stejnou sjednocenou podobu jména/názvu jako v `persons` (`name_normalized`), `places` (`name_modern`, jinak `name_as_written`) a `organizations` (`name_normalized`). `predicate` piš česky jako stručnou slovesnou vazbu ve 3. osobě bez opakování podmětu a předmětu (např. „dluží 40 000 zl.“, „píše z“, „žádá o vyplacení penze“, „zastupuje“). Neuváděj pouhý společný výskyt bez jasného vztahu.

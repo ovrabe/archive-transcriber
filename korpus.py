@@ -4,6 +4,7 @@ Zdroj pravdy zůstává v hotovo/*.json; databázi korpus.db lze kdykoli idempot
 Spuštění:  python korpus.py [--vystup hotovo]
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -20,14 +21,21 @@ import rejstrik
 PROJECT_DIR = Path(__file__).parent
 DB_FILENAME = "korpus.db"
 ALIASES_FILENAME = "aliasy.json"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "3"
 ENTITY_TYPES = ("person", "place", "organization")
 MAX_COOCCURRENCE_ENTITIES = 40
 
 RELATION_LABELS = {
+    "semanticky": "sémantický vztah",
     "pisatel_adresat": "pisatel → adresát",
     "misto_vydani": "místo vydání",
     "ko_vyskyt": "společný výskyt",
+}
+
+DEFAULT_ROLE_BY_TYPE = {
+    "person": "zmíněný",
+    "place": "zmíněné",
+    "organization": "zmíněná",
 }
 
 
@@ -320,10 +328,14 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             target_name TEXT NOT NULL,
             target_folded TEXT NOT NULL,
             relation TEXT NOT NULL,
-            quote TEXT NOT NULL
+            predicate TEXT NOT NULL DEFAULT '',
+            predicate_folded TEXT NOT NULL DEFAULT '',
+            quote TEXT NOT NULL,
+            uncertain INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX idx_edges_doc ON edges(document_id);
         CREATE INDEX idx_edges_rel ON edges(relation);
+        CREATE INDEX idx_edges_pred ON edges(predicate_folded);
         CREATE INDEX idx_edges_pair ON edges(source_type, source_folded, target_type, target_folded);
 
         CREATE VIRTUAL TABLE documents_fts USING fts5(
@@ -336,6 +348,26 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             topics_text,
             tokenize = 'unicode61 remove_diacritics 2'
         );
+
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            image TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            chunk_kind TEXT NOT NULL CHECK(chunk_kind IN ('summary', 'translation', 'transcription')),
+            text TEXT NOT NULL,
+            text_folded TEXT NOT NULL,
+            line_start INTEGER,
+            line_end INTEGER,
+            content_hash TEXT NOT NULL,
+            embedding BLOB,
+            embedding_model TEXT NOT NULL DEFAULT '',
+            embedding_dim INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(image, chunk_index)
+        );
+        CREATE INDEX idx_chunks_doc ON chunks(document_id);
+        CREATE INDEX idx_chunks_image ON chunks(image);
+        CREATE INDEX idx_chunks_hash ON chunks(content_hash);
         """
     )
 
@@ -351,6 +383,157 @@ def _join_quotes(*quotes: str) -> str:
     return " | ".join(parts)
 
 
+def compute_chunk_hash(chunk_kind: str, text: str) -> str:
+    """Stabilní hash obsahu bloku pro inkrementální výpočet embeddingů."""
+    return hashlib.sha256(f"{chunk_kind}\n{text}".encode("utf-8")).hexdigest()[:32]
+
+
+def _split_long_paragraph(paragraph: str, max_chars: int = 850) -> list[str]:
+    """Rozdělí příliš dlouhý odstavec na menší části bez ztráty kontextu."""
+    text = paragraph.strip()
+    if len(text) <= max_chars:
+        return [text] if text else []
+    parts = []
+    current = []
+    cur_len = 0
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        s = sentence.strip()
+        if not s:
+            continue
+        if cur_len and cur_len + len(s) + 1 > max_chars:
+            parts.append(" ".join(current))
+            current = [s]
+            cur_len = len(s)
+        else:
+            current.append(s)
+            cur_len += len(s) + (1 if cur_len else 0)
+    if current:
+        parts.append(" ".join(current))
+    return parts
+
+
+def chunk_record(
+    record: dict,
+    resolved_entities: list[str] | None = None,
+    resolved_place: str = "",
+) -> list[dict]:
+    """Rozseká záznam listiny na bloky (regest, odstavce překladu, úseky přepisu) s vazbou na řádky."""
+    image = str(record.get("image") or "")
+    analysis = record.get("analysis") or {}
+    entities = record.get("entities") or {}
+    doc_date = entities.get("document_date") or {}
+    issue_place = entities.get("place_of_issue") or {}
+
+    date_label = clean_text(doc_date.get("normalized")) or clean_text(doc_date.get("as_written")) or "bez data"
+    place_label = clean_text(resolved_place) or clean_text(issue_place.get("name_modern")) or clean_text(issue_place.get("name_as_written"))
+    lang_label = clean_text(analysis.get("language"))
+    type_label = clean_text(analysis.get("document_type"))
+
+    header_parts = [f"Listina: {image}", f"Datum: {date_label}"]
+    if place_label:
+        header_parts.append(f"Místo: {place_label}")
+    if type_label:
+        header_parts.append(f"Typ: {type_label}")
+    if lang_label:
+        header_parts.append(f"Jazyk: {lang_label}")
+    header = " | ".join(header_parts)
+
+    transcription_src = str(analysis.get("corrected_transcription") or analysis.get("expanded_transcription") or "").strip()
+    trans_lines = transcription_src.splitlines() if transcription_src else []
+    total_trans_lines = len(trans_lines)
+
+    chunks: list[dict] = []
+
+    def _push(kind: str, body: str, line_start: int | None, line_end: int | None) -> None:
+        cleaned_body = body.strip()
+        if not cleaned_body:
+            return
+        full_text = f"[{header}]\n{cleaned_body}"
+        chunks.append(
+            {
+                "chunk_index": len(chunks),
+                "chunk_kind": kind,
+                "text": full_text,
+                "text_folded": fold_text(full_text),
+                "line_start": line_start,
+                "line_end": line_end,
+                "content_hash": compute_chunk_hash(kind, full_text),
+            }
+        )
+
+    # 1. Regest + klíčové entity a témata
+    summary = str(analysis.get("summary_cs") or "").strip()
+    ent_list = sorted({clean_text(e) for e in (resolved_entities or []) if clean_text(e)})
+    topics = [clean_text(t) for t in (entities.get("topics") or []) if clean_text(t)]
+    summary_parts = [summary] if summary else []
+    if ent_list:
+        summary_parts.append("Entity: " + ", ".join(ent_list[:25]))
+    if topics:
+        summary_parts.append("Témata: " + ", ".join(topics))
+    if summary_parts:
+        _push("summary", "\n".join(summary_parts), 1 if total_trans_lines else None, 1 if total_trans_lines else None)
+
+    # 2. Odstavce českého překladu s proporcionální vazbou na řádky přepisu
+    translation = str(analysis.get("translation_cs") or "").strip()
+    if translation:
+        paragraphs = []
+        for raw_para in re.split(r"\n\s*\n+", translation):
+            paragraphs.extend(_split_long_paragraph(raw_para))
+        total_chars = max(1, sum(len(p) for p in paragraphs))
+        cursor = 0
+        for para in paragraphs:
+            start_ratio = cursor / total_chars
+            cursor += len(para)
+            end_ratio = cursor / total_chars
+            if total_trans_lines > 0:
+                l_start = max(1, min(total_trans_lines, round(start_ratio * (total_trans_lines - 1)) + 1))
+                l_end = max(l_start, min(total_trans_lines, round(end_ratio * (total_trans_lines - 1)) + 1))
+            else:
+                l_start = None
+                l_end = None
+            _push("translation", para, l_start, l_end)
+
+    # 3. Úseky přepisu po řádcích (s přesahem pro souvislý kontext)
+    if trans_lines:
+        window = 10
+        step = 8
+        start_idx = 0
+        while start_idx < total_trans_lines:
+            end_idx = min(total_trans_lines, start_idx + window)
+            block = "\n".join(trans_lines[start_idx:end_idx]).strip()
+            if block:
+                _push("transcription", block, start_idx + 1, end_idx)
+            if end_idx >= total_trans_lines:
+                break
+            start_idx += step
+
+    return chunks
+
+
+def _load_embedding_cache(db_path: Path) -> dict[str, tuple[bytes, str, int]]:
+    """Načte existující embeddingy z předchozí korpus.db podle content_hash."""
+    if not db_path.exists():
+        return {}
+    try:
+        conn = _connect_readonly(db_path)
+    except sqlite3.Error:
+        return {}
+    try:
+        rows = conn.execute(
+            "SELECT content_hash, embedding, embedding_model, embedding_dim "
+            "FROM chunks WHERE embedding IS NOT NULL AND embedding_dim > 0"
+        ).fetchall()
+        return {
+            r["content_hash"]: (bytes(r["embedding"]), str(r["embedding_model"] or ""), int(r["embedding_dim"]))
+            for r in rows
+            if r["content_hash"] and r["embedding"]
+        }
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        conn.close()
+
+
 def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
     """Idempotentně sestaví SQLite databázi korpus.db ze všech *.json v output_dir."""
     output_dir = Path(output_dir)
@@ -362,11 +545,13 @@ def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
     alias_lookup = _build_alias_lookup(aliases)
     aliases_count = sum(len(aliases[t]) for t in ENTITY_TYPES) + len(aliases["_flat"])
 
+    embedding_cache = _load_embedding_cache(db_path)
+
     fd, tmp_name = tempfile.mkstemp(prefix=f".{db_path.name}.", suffix=".tmp", dir=db_path.parent)
     os.close(fd)
     tmp_path = Path(tmp_name)
 
-    counts = {"documents": 0, "entities": 0, "edges": 0, "amounts": 0, "dates": 0, "topics": 0}
+    counts = {"documents": 0, "entities": 0, "edges": 0, "amounts": 0, "dates": 0, "topics": 0, "chunks": 0}
     try:
         conn = sqlite3.connect(tmp_path)
         try:
@@ -438,6 +623,7 @@ def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
 
                 seen_entity_rows = set()
                 unique_doc_entities = {}  # (entity_type, normalized_folded) -> (entity_type, normalized, folded, quote)
+                doc_entity_lookup = {}    # (entity_type, folded_variant) -> resolved_name
                 fts_entity_tokens = []
                 writers = {}     # normalized_folded -> (normalized, quote)
                 recipients = {}  # normalized_folded -> (normalized, quote)
@@ -451,6 +637,10 @@ def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
                     resolved_folded = fold_text(resolved)
                     if not resolved or not resolved_folded:
                         return
+                    for variant in (norm_clean, raw_clean, resolved):
+                        vf = fold_text(variant)
+                        if vf:
+                            doc_entity_lookup[(etype, vf)] = resolved
                     role_clean = clean_text(role)
                     quote_clean = clean_text(quote)
                     dedup_key = (etype, resolved_folded, role_clean, raw_clean)
@@ -597,20 +787,89 @@ def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
                     topic_texts.append(t_clean)
                     counts["topics"] += 1
 
-                # Hrany vztahů (přímé role + ko-výskyt)
+                # Hrany vztahů (sémantické vztahy + přímé role + ko-výskyt)
                 direct_pairs = set()
 
-                def _insert_edge(stype: str, sname: str, sfold: str, ttype: str, tname: str, tfold: str, rel: str, quote: str):
+                def _insert_edge(
+                    stype: str,
+                    sname: str,
+                    sfold: str,
+                    ttype: str,
+                    tname: str,
+                    tfold: str,
+                    rel: str,
+                    quote: str,
+                    predicate: str = "",
+                    uncertain: bool = False,
+                ):
+                    pred_clean = clean_text(predicate)
                     conn.execute(
                         """
                         INSERT INTO edges (
                             document_id, source_type, source_name, source_folded,
-                            target_type, target_name, target_folded, relation, quote
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            target_type, target_name, target_folded, relation,
+                            predicate, predicate_folded, quote, uncertain
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (doc_id, stype, sname, sfold, ttype, tname, tfold, rel, quote),
+                        (
+                            doc_id, stype, sname, sfold, ttype, tname, tfold, rel,
+                            pred_clean, fold_text(pred_clean), quote, 1 if uncertain else 0,
+                        ),
                     )
                     counts["edges"] += 1
+
+                seen_semantic_edges = {}
+                for rel_item in entities.get("relations") or []:
+                    if not isinstance(rel_item, dict):
+                        continue
+                    stype = clean_text(rel_item.get("subject_type"))
+                    ttype = clean_text(rel_item.get("object_type"))
+                    if stype not in ENTITY_TYPES or ttype not in ENTITY_TYPES:
+                        continue
+                    subj_raw = clean_text(rel_item.get("subject"))
+                    obj_raw = clean_text(rel_item.get("object"))
+                    pred_clean = clean_text(rel_item.get("predicate"))
+                    pred_fold = fold_text(pred_clean)
+                    if not subj_raw or not obj_raw or not pred_clean or not pred_fold:
+                        continue
+                    rel_quote = clean_text(rel_item.get("quote"))
+                    rel_uncertain = bool(rel_item.get("uncertain"))
+
+                    subj_mapped = doc_entity_lookup.get((stype, fold_text(subj_raw)), subj_raw)
+                    subj_resolved = resolve_alias(stype, subj_mapped, subj_raw, alias_lookup)
+                    sfold = fold_text(subj_resolved)
+
+                    obj_mapped = doc_entity_lookup.get((ttype, fold_text(obj_raw)), obj_raw)
+                    obj_resolved = resolve_alias(ttype, obj_mapped, obj_raw, alias_lookup)
+                    tfold = fold_text(obj_resolved)
+
+                    if not sfold or not tfold or (stype, sfold) == (ttype, tfold):
+                        continue
+
+                    if (stype, sfold) not in unique_doc_entities:
+                        _add_entity(stype, subj_resolved, subj_raw, DEFAULT_ROLE_BY_TYPE[stype], "", rel_quote, rel_uncertain)
+                    if (ttype, tfold) not in unique_doc_entities:
+                        _add_entity(ttype, obj_resolved, obj_raw, DEFAULT_ROLE_BY_TYPE[ttype], "", rel_quote, rel_uncertain)
+
+                    fts_entity_tokens.append(pred_clean)
+                    skey = (stype, sfold, ttype, tfold, pred_fold)
+                    if skey not in seen_semantic_edges:
+                        seen_semantic_edges[skey] = [subj_resolved, obj_resolved, pred_clean, rel_quote, rel_uncertain]
+                    else:
+                        prev = seen_semantic_edges[skey]
+                        prev[3] = _join_quotes(prev[3], rel_quote)
+                        prev[4] = prev[4] or rel_uncertain
+
+                for (stype, sfold, ttype, tfold, _pfold), (sname, tname, pred_clean, rel_quote, rel_uncertain) in seen_semantic_edges.items():
+                    _insert_edge(
+                        stype, sname, sfold,
+                        ttype, tname, tfold,
+                        "semanticky",
+                        rel_quote,
+                        predicate=pred_clean,
+                        uncertain=rel_uncertain,
+                    )
+                    direct_pairs.add(frozenset([(stype, sfold), (ttype, tfold)]))
 
                 for w_fold, (w_name, w_quote) in writers.items():
                     for r_fold, (r_name, r_quote) in recipients.items():
@@ -675,6 +934,35 @@ def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
                         fold_text(" ".join(topic_texts)),
                     ),
                 )
+
+                # Chunky pro RAG (s přenesením existujících embeddingů podle content_hash)
+                resolved_names = [v[1] for v in unique_doc_entities.values()]
+                for ch in chunk_record(record, resolved_entities=resolved_names, resolved_place=poi_canon):
+                    cached = embedding_cache.get(ch["content_hash"])
+                    emb_blob, emb_model, emb_dim = cached if cached else (None, "", 0)
+                    conn.execute(
+                        """
+                        INSERT INTO chunks (
+                            document_id, image, chunk_index, chunk_kind, text, text_folded,
+                            line_start, line_end, content_hash, embedding, embedding_model, embedding_dim
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            doc_id,
+                            image,
+                            ch["chunk_index"],
+                            ch["chunk_kind"],
+                            ch["text"],
+                            ch["text_folded"],
+                            ch["line_start"],
+                            ch["line_end"],
+                            ch["content_hash"],
+                            emb_blob,
+                            emb_model,
+                            emb_dim,
+                        ),
+                    )
+                    counts["chunks"] += 1
 
             conn.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?)",
@@ -823,6 +1111,7 @@ def get_graph(
     year_to: int | None = None,
     types: tuple[str, ...] | list[str] | None = None,
     relations: tuple[str, ...] | list[str] | None = None,
+    predicate: str = "",
     min_weight: int = 1,
     query: str = "",
     limit_edges: int = 300,
@@ -830,9 +1119,10 @@ def get_graph(
     """Sestaví uzly a agregované hrany vztahů pro interaktivní síť."""
     active_types = tuple(t for t in (types or ENTITY_TYPES) if t in (*ENTITY_TYPES, "document")) or ENTITY_TYPES
     active_relations = tuple(
-        r for r in (relations or ("pisatel_adresat", "misto_vydani", "ko_vyskyt"))
+        r for r in (relations or tuple(RELATION_LABELS))
         if r in RELATION_LABELS
     ) or tuple(RELATION_LABELS)
+    pred_filter = fold_text(predicate)
     min_weight = max(1, int(min_weight))
     limit_edges = max(1, min(int(limit_edges), 1000))
     where_sql, params = _doc_filter_sql(lang=lang, year_from=year_from, year_to=year_to)
@@ -857,6 +1147,7 @@ def get_graph(
                 "edges": [],
                 "meta": {
                     "languages": all_langs,
+                    "predicates": [],
                     "min_year": year_bounds["min_y"],
                     "max_year": year_bounds["max_y"],
                     "total_docs": year_bounds["total"],
@@ -948,8 +1239,16 @@ def get_graph(
             f"SELECT * FROM edges WHERE document_id IN ({placeholders})", doc_ids
         ).fetchall()
 
+        available_predicates = {}
         edges_agg = {}
         for er in edge_rows:
+            er_keys = er.keys()
+            pred_clean = clean_text(er["predicate"]) if "predicate" in er_keys else ""
+            pred_fold = fold_text(pred_clean)
+            er_uncertain = bool(er["uncertain"]) if "uncertain" in er_keys else False
+            if pred_clean and pred_fold not in available_predicates:
+                available_predicates[pred_fold] = pred_clean
+
             rel = er["relation"]
             if rel not in active_relations:
                 continue
@@ -959,11 +1258,17 @@ def get_graph(
             dst_id = f"{er['target_type']}:{er['target_folded']}"
             if src_id not in nodes_map or dst_id not in nodes_map:
                 continue
-            ekey = (src_id, dst_id, rel)
+
+            rel_label = pred_clean if pred_clean else RELATION_LABELS.get(rel, rel)
+            if pred_filter and pred_filter not in fold_text(rel_label):
+                continue
+
+            ekey = (src_id, dst_id, rel, pred_fold)
+            edge_id = f"{src_id}|{rel}:{pred_fold}|{dst_id}" if pred_fold else f"{src_id}|{rel}|{dst_id}"
             edge = edges_agg.get(ekey)
             if edge is None:
                 edge = {
-                    "id": f"{src_id}|{rel}|{dst_id}",
+                    "id": edge_id,
                     "source": src_id,
                     "target": dst_id,
                     "source_label": nodes_map[src_id]["label"],
@@ -971,26 +1276,36 @@ def get_graph(
                     "source_type": er["source_type"],
                     "target_type": er["target_type"],
                     "relation": rel,
-                    "relation_label": RELATION_LABELS.get(rel, rel),
+                    "predicate": pred_clean,
+                    "relation_label": rel_label,
                     "directed": rel != "ko_vyskyt",
+                    "uncertain": er_uncertain,
                     "documents": [],
-                    "_seen_docs": set(),
+                    "_seen_docs": {},
                 }
                 edges_agg[ekey] = edge
+            elif er_uncertain:
+                edge["uncertain"] = True
+
             doc = doc_by_id[er["document_id"]]
             if doc["id"] not in edge["_seen_docs"]:
-                edge["_seen_docs"].add(doc["id"])
-                edge["documents"].append(
-                    {
-                        "image": doc["image"],
-                        "doc_date_raw": doc["doc_date_raw"],
-                        "doc_date_iso": doc["doc_date_iso"],
-                        "language": doc["language"],
-                        "document_type": doc["document_type"],
-                        "summary_cs": doc["summary_cs"],
-                        "quote": er["quote"],
-                    }
-                )
+                doc_entry = {
+                    "image": doc["image"],
+                    "doc_date_raw": doc["doc_date_raw"],
+                    "doc_date_iso": doc["doc_date_iso"],
+                    "language": doc["language"],
+                    "document_type": doc["document_type"],
+                    "summary_cs": doc["summary_cs"],
+                    "predicate": pred_clean,
+                    "quote": er["quote"],
+                    "uncertain": er_uncertain,
+                }
+                edge["_seen_docs"][doc["id"]] = doc_entry
+                edge["documents"].append(doc_entry)
+            else:
+                existing_entry = edge["_seen_docs"][doc["id"]]
+                existing_entry["quote"] = _join_quotes(existing_entry["quote"], er["quote"])
+                existing_entry["uncertain"] = existing_entry["uncertain"] or er_uncertain
     finally:
         conn.close()
 
@@ -1015,14 +1330,28 @@ def get_graph(
                 neighbor_ids.add(edge["source"])
                 neighbor_ids.add(edge["target"])
         kept_edges = [e for e in kept_edges if e["source"] in neighbor_ids and e["target"] in neighbor_ids]
-        allowed_node_ids = neighbor_ids
-    elif min_weight > 1:
+        if pred_filter:
+            edge_nodes = {e["source"] for e in kept_edges} | {e["target"] for e in kept_edges}
+            allowed_node_ids = neighbor_ids & edge_nodes
+        else:
+            allowed_node_ids = neighbor_ids
+    elif min_weight > 1 or pred_filter:
         allowed_node_ids = {e["source"] for e in kept_edges} | {e["target"] for e in kept_edges}
     else:
         allowed_node_ids = set(nodes_map.keys())
 
-    kept_edges.sort(key=lambda e: (0 if e["relation"] != "ko_vyskyt" else 1, -e["weight"], e["source"], e["target"]))
+    def _edge_priority(e: dict) -> int:
+        if e["relation"] == "semanticky":
+            return 0
+        if e["relation"] != "ko_vyskyt":
+            return 1
+        return 2
+
+    kept_edges.sort(
+        key=lambda e: (_edge_priority(e), -e["weight"], e["source"], e["target"], e["predicate"])
+    )
     kept_edges = kept_edges[:limit_edges]
+    sorted_predicates = sorted(available_predicates.values(), key=lambda p: (fold_text(p), p))
 
     nodes_out = []
     for nid in allowed_node_ids:
@@ -1048,6 +1377,7 @@ def get_graph(
         "edges": kept_edges,
         "meta": {
             "languages": all_langs,
+            "predicates": sorted_predicates,
             "min_year": year_bounds["min_y"],
             "max_year": year_bounds["max_y"],
             "total_docs": year_bounds["total"],

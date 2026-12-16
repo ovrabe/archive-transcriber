@@ -49,14 +49,17 @@ Po zpracování se navíc automaticky aktualizuje souhrnná tabulka `hotovo/inde
 Ze všech zpracovaných `hotovo/*.json` lze jedním příkazem sestavit lokální SQLite databázi `hotovo/korpus.db` (s FTS5 fulltextem bez diakritiky, tabulkami entit, dat, částek a hran vztahů):
 
 ```bash
+python vztahy.py               # levně doplní sémantické vztahy do starších hotovo/*.json přes ENTITY_MODEL (bez OCR)
 python korpus.py               # sestaví / přestaví hotovo/korpus.db
+python rag.py --jen-index      # inkrementálně spočítá embeddingy jen pro nové/změněné bloky
 python prohlizec.py --web      # spustí lokální webové rozhraní s API nad korpus.db
 ```
 
-Webové rozhraní `--web` nabízí tři pohledy:
+Webové rozhraní `--web` nabízí čtyři pohledy:
 - **Listiny** – čtení přepisů vedle fotky + FTS5 fulltextové vyhledávání bez diakritiky.
-- **Síť vztahů** – interaktivní graf osob, míst a institucí s filtrem letopočtu, jazyka a typu vztahu, rozkliknutím hrany na konkrétní listiny s citací a možností sloučit duplicitní varianty jmen do `hotovo/aliasy.json` (např. *Cardinal Dietrichstein* → *František z Ditrichštejna*).
+- **Síť vztahů** – interaktivní graf osob, míst a institucí se sémantickými predikáty na hranách (*„dluží 40 000 zl.“*, *„píše z“*), filtrem letopočtu, jazyka, typu vztahu i konkrétního predikátu, rozkliknutím hrany na listiny s přesnou citací a možností sloučit duplicitní varianty jmen do `hotovo/aliasy.json` (např. *Cardinal Dietrichstein* → *František z Ditrichštejna*).
 - **Časová osa & částky** – chronologický přehled dat vydání i zmíněných dat a souhrny částek podle měny, osoby a místa.
+- **Zeptej se archivu** – RAG chat nad korpusem (hybridní vyhledávání: FTS5 + vektorová podobnost přes Gemini Embedding API + související uzly z grafu). Model odpovídá výhradně z nalezených pasáží a vkládá klikací citace `[soubor.jpg:ř.X]`, které otevřou konkrétní listinu na daném řádku. Dotaz lze položit i z příkazové řádky přes `python rag.py --dotaz "Kdo psal z Vídně?"`.
 
 Slovník `hotovo/aliasy.json` lze upravovat přímo z webu (tlačítko sloučení v síti vztahů) nebo ručně jako JSON (`{"person": {"staré jméno": "sjednocené jméno"}, "place": {...}, "organization": {...}}`); při dalším spuštění `python korpus.py` se aliasy automaticky promítnou do databáze.
 

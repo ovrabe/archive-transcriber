@@ -52,6 +52,16 @@ class Amount(BaseModel):
     uncertain: bool
 
 
+class Relation(BaseModel):
+    subject: str
+    subject_type: Literal["person", "place", "organization"]
+    predicate: str = Field(description="stručný vztah česky, např. dluží 40 000 zl.")
+    object: str
+    object_type: Literal["person", "place", "organization"]
+    quote: str
+    uncertain: bool
+
+
 class DisputedReading(BaseModel):
     line: str
     gemini_reading: str
@@ -105,3 +115,4 @@ class TextEntities(BaseModel):
     dates_mentioned: list[DateInfo]
     amounts: list[Amount]
     topics: list[str]
+    relations: list[Relation]

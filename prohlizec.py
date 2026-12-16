@@ -19,8 +19,11 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from dotenv import load_dotenv
+
 import korpus
 import modely
+import rag
 import rejstrik
 
 PROJECT_DIR = Path(__file__).parent
@@ -166,6 +169,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                     year_to=_parse_int_param(params, "year_to"),
                     types=_parse_csv_param(params, "types"),
                     relations=_parse_csv_param(params, "relations"),
+                    predicate=(params.get("predicate") or [""])[0],
                     min_weight=_parse_int_param(params, "min_weight", 1) or 1,
                     query=(params.get("q") or [""])[0],
                     limit_edges=_parse_int_param(params, "limit_edges", 300) or 300,
@@ -190,7 +194,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlsplit(self.path)
-        if parsed.path != "/api/alias":
+        if parsed.path not in ("/api/alias", "/api/ask"):
             self._send_json(404, {"error": "Neznámý endpoint."})
             return
         if self.output_dir is None or self.db_path is None:
@@ -211,32 +215,62 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             body = json.loads(raw_body)
             if not isinstance(body, dict):
                 raise ValueError("Tělo požadavku musí být JSON objekt.")
-            entity_type = str(body.get("entity_type") or body.get("type") or "")
-            sources = body.get("sources")
-            if sources is None and "source" in body:
-                sources = [body["source"]]
-            if not isinstance(sources, list):
-                raise ValueError("Pole 'sources' musí být seznam názvů.")
-            target = str(body.get("target") or "")
 
             lock_ctx = self.db_lock if self.db_lock is not None else nullcontext()
+            if parsed.path == "/api/alias":
+                entity_type = str(body.get("entity_type") or body.get("type") or "")
+                sources = body.get("sources")
+                if sources is None and "source" in body:
+                    sources = [body["source"]]
+                if not isinstance(sources, list):
+                    raise ValueError("Pole 'sources' musí být seznam názvů.")
+                target = str(body.get("target") or "")
+
+                with lock_ctx:
+                    result = korpus.add_alias(
+                        self.output_dir,
+                        entity_type=entity_type,
+                        sources=[str(s) for s in sources],
+                        target=target,
+                        db_path=self.db_path,
+                    )
+                self._send_json(200, result)
+                return
+
+            # POST /api/ask
+            question = str(body.get("question") or body.get("q") or "")
+            lang = str(body.get("lang") or "")
+            doc_type = str(body.get("doc_type") or body.get("type") or "")
+            raw_yf = body.get("year_from")
+            raw_yt = body.get("year_to")
+            year_from = int(raw_yf) if raw_yf not in (None, "") else None
+            year_to = int(raw_yt) if raw_yt not in (None, "") else None
+            top_k = int(body.get("top_k") or 8)
+
             with lock_ctx:
-                result = korpus.add_alias(
-                    self.output_dir,
-                    entity_type=entity_type,
-                    sources=[str(s) for s in sources],
-                    target=target,
-                    db_path=self.db_path,
+                result = rag.ask_archive(
+                    self.db_path,
+                    question,
+                    lang=lang,
+                    doc_type=doc_type,
+                    year_from=year_from,
+                    year_to=year_to,
+                    top_k=top_k,
                 )
             self._send_json(200, result)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             self._send_json(400, {"error": f"Neplatný JSON: {exc}"})
         except (ValueError, TypeError) as exc:
             self._send_json(400, {"error": str(exc)})
+        except modely.QuotaExhausted as exc:
+            self._send_json(429, {"error": str(exc)})
+        except Exception as exc:
+            self._send_json(503, {"error": f"Chyba RAG dotazu: {exc}"})
 
 
 def create_web_server(output_dir: Path, inbox_dir: Path, port: int = 8765) -> tuple[ThreadingHTTPServer, str]:
     """Sestaví korpus.db a vytvoří lokální HTTP server s JSON API."""
+    load_dotenv()
     out_resolved = output_dir.resolve()
     db_path = out_resolved / korpus.DB_FILENAME
     korpus.build_corpus(out_resolved, db_path=db_path)

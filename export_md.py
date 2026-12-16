@@ -95,6 +95,12 @@ def render(record: dict) -> str:
         _table(["v listině", "hodnota", "měna", "význam", "citace"],
                [[a["as_written"] + _uncertain(a), a.get("value"), a.get("currency"), a["meaning"], a["quote"]]
                 for a in entities["amounts"]]),
+        "## Vztahy\n",
+        _table(["podmět", "vztah", "předmět", "citace"],
+               [[r["subject"],
+                 r["predicate"] + (" [?]" if r.get("uncertain") and "[?]" not in r["predicate"] else ""),
+                 r["object"], r["quote"]]
+                for r in (entities.get("relations") or [])]),
         "## Fyzické a diplomatické znaky\n",
         _table(["znak", "hodnota"],
                [["forma", physical["document_form"]],
