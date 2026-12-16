@@ -26,6 +26,26 @@ def real_folders_stay_untouched():
     assert before == after, "Testy změnily skutečné složky inbox/ nebo hotovo/!"
 
 
+@pytest.fixture(autouse=True)
+def isolate_cloud_env(monkeypatch):
+    """Zajistí, aby cloudové proměnné ze skutečného .env neovlivnily offline testy."""
+    monkeypatch.setenv("AUTH_MODE", "none")
+    monkeypatch.setenv("GCS_BUCKET", "")
+    monkeypatch.setenv("ASK_DAILY_LIMIT", "0")
+    monkeypatch.setenv("GCS_SYNC_IMAGES", "lazy")
+    for key in (
+        "FIREBASE_PROJECT_ID",
+        "FIREBASE_API_KEY",
+        "FIREBASE_AUTH_DOMAIN",
+        "FIREBASE_APP_ID",
+        "ALLOWED_EMAILS",
+        "SESSION_SECRET",
+        "SESSION_TTL_SECONDS",
+        "SESSION_COOKIE_SECURE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
 @pytest.fixture
 def folders(tmp_path):
     """Dočasné složky; pytest je po testu sám uklidí."""

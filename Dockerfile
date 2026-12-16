@@ -4,7 +4,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
     ARCHIV_INBOX=/app/web_nahledy \
-    ARCHIV_VYSTUP=/app/hotovo
+    ARCHIV_VYSTUP=/app/hotovo \
+    AUTH_MODE=none \
+    GCS_SYNC_IMAGES=lazy
 
 WORKDIR /app
 

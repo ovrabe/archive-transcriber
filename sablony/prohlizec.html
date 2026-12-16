@@ -119,6 +119,17 @@
   .passage-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
   .passage-text { font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
 
+  /* Přihlášení (AUTH_MODE=firebase) */
+  #auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(circle at top, #fffdf9 0%, var(--paper) 75%); }
+  .auth-card { width: 100%; max-width: 410px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 30px 28px; box-shadow: 0 10px 32px rgba(43, 38, 32, 0.08); text-align: center; }
+  .auth-card h1 { font: 500 24px/1.25 Georgia, serif; margin: 0 0 8px; }
+  .auth-card p { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+  .google-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; border: 1px solid #d7cfc2; border-radius: 8px; background: #ffffff; color: var(--ink); font-weight: 500; font-size: 15px; transition: border-color .15s, background .15s; }
+  .google-btn:hover { border-color: var(--accent); background: #fcfaf6; }
+  .google-btn:disabled { opacity: 0.6; cursor: wait; }
+  .auth-err { margin-top: 14px; color: var(--danger); font-size: 13.5px; min-height: 20px; }
+  .auth-bar { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+
   @media (max-width: 1000px) {
     header { gap: 8px; padding: 10px 14px; }
     header select { flex: 1 1 130px; }
@@ -133,7 +144,24 @@
 </style>
 </head>
 <body>
-<header>
+<section id="auth-screen" class="hidden">
+  <div class="auth-card">
+    <h1>Archivní listiny</h1>
+    <p>Soukromý archiv – přihlaste se povoleným účtem Google.</p>
+    <button id="btn-google-login" class="google-btn" type="button">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88Z"/>
+        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.93H1.29v3.1A12 12 0 0 0 12 24Z"/>
+        <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4.01-3.1Z"/>
+        <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l4.01 3.1c.94-2.83 3.58-4.93 6.7-4.93Z"/>
+      </svg>
+      <span>Přihlásit se účtem Google</span>
+    </button>
+    <div id="auth-error" class="auth-err" role="alert"></div>
+  </div>
+</section>
+
+<header id="app-header">
   <h1>Archivní listiny</h1>
   <div class="view-switch" role="tablist">
     <button id="nav-docs" class="on" type="button">Listiny</button>
@@ -151,6 +179,10 @@
     </select>
   </div>
   <button id="btn-export-docx" class="small hidden" type="button" title="Stáhnout všechny listiny jako Word (.docx)">Word (.docx)</button>
+  <div id="auth-bar" class="auth-bar hidden">
+    <span id="auth-user"></span>
+    <button id="btn-logout" class="small" type="button">Odhlásit</button>
+  </div>
 </header>
 
 <main id="view-docs">
@@ -247,7 +279,8 @@
 <script id="data" type="application/json">__DATA__</script>
 <script>
 /*__GRAPH_LIB__*/
-const records = JSON.parse(document.getElementById("data").textContent);
+const AUTH_CONFIG = __AUTH_CONFIG__;
+const embeddedRecords = JSON.parse(document.getElementById("data").textContent);
 const IS_WEB = location.protocol === "http:" || location.protocol === "https:";
 const $ = (id) => document.getElementById(id);
 // Hledání bez ohledu na diakritiku a velikost písmen: "zeelandre" najde i "Zeelandre", "cerveny" i "červený".
@@ -258,8 +291,8 @@ const year = (r) => (r.entities.document_date.normalized || "").slice(0, 4);
 const needsPhoto = (r) => r.analysis.photo_quality.readability !== "dobrá" || r.analysis.photo_quality.issues.includes("uříznutý text");
 const title = (r) => r.entities.document_date.as_written ? `${r.entities.document_date.as_written}` : "bez data";
 const author = (r) => (r.entities.persons.find((p) => p.role === "pisatel") || {}).name_as_written || "";
-const recordByImage = new Map(records.map((r) => [r.image, r]));
-records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
+let records = [];
+let recordByImage = new Map();
 
 function fillSelect(id, label, values, onChange) {
   const select = $(id);
@@ -272,16 +305,167 @@ function fillSelect(id, label, values, onChange) {
 let activeView = "docs";
 let ftsMatches = null; // Map(image -> searchResult) při aktivním FTS5 hledání
 let searchTimer = null;
+let fbState = null;
 
-fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), renderList);
-fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
-fillSelect("f-year", "Rok: vše", records.map(year), renderList);
 $("f-flag").onchange = renderList;
 const exportAllBtn = $("btn-export-docx");
-if (IS_WEB && records.length && exportAllBtn) {
-  exportAllBtn.classList.remove("hidden");
-  exportAllBtn.onclick = () => { location.href = "/api/export.docx"; };
+
+function showAuthScreen(message = "") {
+  records = [];
+  recordByImage = new Map();
+  current = null;
+  $("list").replaceChildren();
+  $("detail").replaceChildren();
+  $("app-header").classList.add("hidden");
+  $("view-docs").classList.add("hidden");
+  $("view-graph").classList.add("hidden");
+  $("view-timeline").classList.add("hidden");
+  $("view-ask").classList.add("hidden");
+  $("auth-bar").classList.add("hidden");
+  $("auth-screen").classList.remove("hidden");
+  $("auth-error").textContent = message || "";
 }
+
+function hideAuthScreen(email = "") {
+  $("auth-screen").classList.add("hidden");
+  $("auth-error").textContent = "";
+  $("app-header").classList.remove("hidden");
+  if (AUTH_CONFIG.mode === "firebase") {
+    $("auth-user").textContent = email || AUTH_CONFIG.email || "";
+    $("auth-bar").classList.remove("hidden");
+  } else {
+    $("auth-bar").classList.add("hidden");
+  }
+  switchView(activeView || "docs");
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, { credentials: "same-origin", ...options });
+  if (res.status === 401 && AUTH_CONFIG.mode === "firebase") {
+    showAuthScreen("Přihlášení vypršelo. Přihlaste se prosím znovu.");
+    throw new Error("Vyžadováno přihlášení.");
+  }
+  return res;
+}
+
+function initRecords(nextRecords) {
+  records = Array.isArray(nextRecords) ? nextRecords : [];
+  recordByImage = new Map(records.map((r) => [r.image, r]));
+  records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
+  current = null;
+  ftsMatches = null;
+  timelineLoaded = false;
+  askInitialized = false;
+  if (graphInstance) fillSelect("g-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadGraph);
+  fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), renderList);
+  fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
+  fillSelect("f-year", "Rok: vše", records.map(year), renderList);
+  if (exportAllBtn) {
+    if (IS_WEB && records.length) {
+      exportAllBtn.classList.remove("hidden");
+      exportAllBtn.onclick = () => { location.href = "/api/export.docx"; };
+    } else {
+      exportAllBtn.classList.add("hidden");
+    }
+  }
+  renderList();
+  const first = sorted(visible())[0];
+  if (first) {
+    current = first;
+    renderList();
+    renderDetail(first);
+  } else {
+    $("detail").replaceChildren(el("div", "empty", records.length ? "Vyberte stranu vlevo." : "Zatím žádné zpracované strany."));
+  }
+}
+
+async function loadProtectedRecords() {
+  const res = await apiFetch("/api/records");
+  if (!res.ok) throw new Error("Nepodařilo se načíst archivní záznamy.");
+  const payload = await res.json();
+  initRecords(payload.records || []);
+}
+
+async function exchangeFirebaseToken(idToken) {
+  const res = await fetch("/api/session", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id_token: idToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || "Ověření účtu selhalo.");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function ensureFirebaseAuth() {
+  if (fbState) return fbState;
+  const cfg = AUTH_CONFIG.firebase || {};
+  if (!cfg.apiKey || !cfg.projectId) {
+    throw new Error("Chybí konfigurace Firebase (FIREBASE_API_KEY / FIREBASE_PROJECT_ID).");
+  }
+  const [appMod, authMod] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js"),
+  ]);
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(cfg);
+  const fbAuth = authMod.getAuth(app);
+  fbState = { fbAuth, authMod };
+  return fbState;
+}
+
+async function startGoogleLogin() {
+  const btn = $("btn-google-login");
+  btn.disabled = true;
+  $("auth-error").textContent = "";
+  try {
+    const { fbAuth, authMod } = await ensureFirebaseAuth();
+    const provider = new authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    let cred;
+    try {
+      cred = await authMod.signInWithPopup(fbAuth, provider);
+    } catch (popupErr) {
+      if (popupErr?.code === "auth/popup-blocked") {
+        await authMod.signInWithRedirect(fbAuth, provider);
+        return;
+      }
+      throw popupErr;
+    }
+    const idToken = await cred.user.getIdToken(true);
+    try {
+      const session = await exchangeFirebaseToken(idToken);
+      hideAuthScreen(session.email);
+      await loadProtectedRecords();
+    } catch (sessErr) {
+      if (sessErr?.status === 403) await authMod.signOut(fbAuth).catch(() => {});
+      throw sessErr;
+    }
+  } catch (err) {
+    if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
+      $("auth-error").textContent = "";
+    } else {
+      $("auth-error").textContent = err?.message || "Přihlášení se nezdařilo.";
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  try {
+    await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+  } catch {}
+  if (fbState) {
+    try { await fbState.authMod.signOut(fbState.fbAuth); } catch {}
+  }
+  showAuthScreen("");
+}
+
 $("q").oninput = () => {
   if (!IS_WEB) { renderList(); return; }
   clearTimeout(searchTimer);
@@ -295,7 +479,7 @@ async function runWebSearch() {
   if (!qVal) { ftsMatches = null; renderList(); return; }
   try {
     const params = new URLSearchParams({ q: qVal, limit: "500" });
-    const res = await fetch(`/api/search?${params.toString()}`);
+    const res = await apiFetch(`/api/search?${params.toString()}`);
     if (!res.ok) throw new Error("search failed");
     const payload = await res.json();
     ftsMatches = new Map((payload.results || []).map((item, idx) => [item.image, { ...item, _rank: idx }]));
@@ -828,7 +1012,7 @@ async function loadGraph() {
       if (params.predicate) qs.set("predicate", params.predicate);
       qs.set("types", params.types.join(","));
       qs.set("relations", params.relations.join(","));
-      const res = await fetch(`/api/graph?${qs.toString()}`);
+      const res = await apiFetch(`/api/graph?${qs.toString()}`);
       if (!res.ok) throw new Error("graph api error");
       graphData = await res.json();
     } catch {
@@ -911,7 +1095,7 @@ function renderMergeBox(panel) {
     }
     try {
       const entityType = mergeNodes[0].entity_type;
-      const res = await fetch("/api/alias", {
+      const res = await apiFetch("/api/alias", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ entity_type: entityType, sources, target }),
@@ -1215,7 +1399,7 @@ async function loadTimeline() {
       if (params.year_from != null) qs.set("year_from", String(params.year_from));
       if (params.year_to != null) qs.set("year_to", String(params.year_to));
       if (params.currency) qs.set("currency", params.currency);
-      const res = await fetch(`/api/timeline?${qs.toString()}`);
+      const res = await apiFetch(`/api/timeline?${qs.toString()}`);
       if (!res.ok) throw new Error("timeline api error");
       timelineData = await res.json();
     } catch {
@@ -1385,7 +1569,7 @@ function initAskView() {
         year_from: $("a-year-from").value.trim() ? Number($("a-year-from").value.trim()) : null,
         year_to: $("a-year-to").value.trim() ? Number($("a-year-to").value.trim()) : null,
       };
-      const res = await fetch("/api/ask", {
+      const res = await apiFetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1393,7 +1577,10 @@ function initAskView() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Dotaz selhal.");
       askHistory.unshift(data);
-      $("a-status").textContent = `Nalezeno ${data.passages?.length || 0} pasáží` + (data.used_embeddings ? " (vektory + FTS5 + graf)" : " (FTS5 + graf)");
+      const limitInfo = data.daily_limit && data.daily_limit.limit > 0
+        ? ` · zbývá ${data.daily_limit.remaining}/${data.daily_limit.limit} dotazů dnes`
+        : "";
+      $("a-status").textContent = `Nalezeno ${data.passages?.length || 0} pasáží` + (data.used_embeddings ? " (vektory + FTS5 + graf)" : " (FTS5 + graf)") + limitInfo;
       renderAskResults();
     } catch (err) {
       $("a-status").textContent = `Chyba: ${err.message}`;
@@ -1502,6 +1689,7 @@ $("nav-timeline").onclick = () => switchView("timeline");
 $("nav-ask").onclick = () => switchView("ask");
 
 document.addEventListener("keydown", (e) => {
+  if (!$("auth-screen").classList.contains("hidden")) return;
   if (activeView !== "docs") return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
@@ -1519,9 +1707,40 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-renderList();
-const first = sorted(visible())[0];
-if (first) { current = first; renderList(); renderDetail(first); }
+$("btn-google-login").onclick = startGoogleLogin;
+$("btn-logout").onclick = handleLogout;
+
+(async function bootstrap() {
+  if (IS_WEB && AUTH_CONFIG.mode === "firebase") {
+    if (AUTH_CONFIG.authenticated) {
+      hideAuthScreen(AUTH_CONFIG.email);
+      try {
+        await loadProtectedRecords();
+      } catch (err) {
+        if (!$("auth-screen").classList.contains("hidden")) return;
+        $("detail").replaceChildren(el("div", "empty", err.message));
+      }
+      return;
+    }
+    showAuthScreen("");
+    if (AUTH_CONFIG.firebase?.apiKey && AUTH_CONFIG.firebase?.projectId) {
+      try {
+        const { fbAuth, authMod } = await ensureFirebaseAuth();
+        const redir = await authMod.getRedirectResult(fbAuth);
+        if (redir?.user) {
+          const idToken = await redir.user.getIdToken(true);
+          const session = await exchangeFirebaseToken(idToken);
+          hideAuthScreen(session.email);
+          await loadProtectedRecords();
+        }
+      } catch (err) {
+        $("auth-error").textContent = err?.message || "Přihlášení se nezdařilo.";
+      }
+    }
+    return;
+  }
+  initRecords(embeddedRecords);
+})();
 </script>
 </body>
 </html>

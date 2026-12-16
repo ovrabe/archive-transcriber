@@ -23,7 +23,9 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from dotenv import load_dotenv
 
+import auth
 import export_docx
+import gcs_store
 import korpus
 import modely
 import rag
@@ -67,27 +69,50 @@ def _resolve_display_photo(inbox_dir: Path, output_dir: Path, image_name: str) -
     return None
 
 
-def load_records(output_dir: Path, inbox_dir: Path) -> list:
+def _resolve_remote_photo_url(
+    inbox_dir: Path,
+    output_dir: Path,
+    image_name: str,
+    remote_images: set[str] | None,
+) -> str:
+    """Najde relativní URL pro webový náhled uložený v GCS (bez lokální kopie na disku)."""
+    if not remote_images or not image_name:
+        return ""
+    for candidate in (image_name, f"{image_name}.jpg"):
+        safe_path = _safe_photo_path(inbox_dir, candidate)
+        if safe_path is not None and safe_path.name in remote_images:
+            return quote(os.path.relpath(safe_path, output_dir.resolve()))
+    return ""
+
+
+def load_records(
+    output_dir: Path,
+    inbox_dir: Path,
+    remote_images: set[str] | None = None,
+) -> list:
     records = rejstrik.load_records(output_dir)
     for record in records:
-        display_photo = _resolve_display_photo(inbox_dir, output_dir, str(record.get("image", "")))
+        image_name = str(record.get("image", ""))
+        display_photo = _resolve_display_photo(inbox_dir, output_dir, image_name)
         if display_photo is not None:
             # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
             record["photo_url"] = quote(os.path.relpath(display_photo.resolve(), output_dir.resolve()))
         else:
-            record["photo_url"] = ""
+            record["photo_url"] = _resolve_remote_photo_url(inbox_dir, output_dir, image_name, remote_images)
     return records
 
 
-def render_page(records: list) -> str:
+def render_page(records: list, auth_config: dict | None = None) -> str:
     data = json.dumps(records, ensure_ascii=False)
     # Text listiny by mohl obsahovat "</script>" nebo "<!--" a rozbít blok s daty. Znak < se v JSONu
     # vyskytuje jen uvnitř textů, takže ho můžeme všude zapsat jako \u003c – JSON to přečte stejně.
     data = data.replace("<", "\\u003c")
+    auth_json = json.dumps(auth_config or {"mode": auth.AUTH_MODE_NONE}, ensure_ascii=False).replace("<", "\\u003c")
     graph_lib = GRAPH_LIB_PATH.read_text(encoding="utf-8")
     return (
         TEMPLATE_PATH.read_text(encoding="utf-8")
         .replace("/*__GRAPH_LIB__*/", graph_lib)
+        .replace("__AUTH_CONFIG__", auth_json)
         .replace("__DATA__", data)
     )
 
@@ -131,21 +156,64 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self,
         *args,
         output_dir: Path | None = None,
+        inbox_dir: Path | None = None,
         db_path: Path | None = None,
         db_lock: threading.Lock | None = None,
         allowed_roots: tuple[Path, ...] = (),
         viewer_rel: str = "",
+        auth_config: auth.AuthConfig | None = None,
+        token_verifier=None,
+        ask_limiter: auth.DailyAskLimiter | None = None,
+        gcs: gcs_store.GcsStore | None = None,
+        remote_images: set[str] | None = None,
+        remote_images_lock: threading.Lock | None = None,
         **kwargs,
     ):
         self.output_dir = output_dir
+        self.inbox_dir = inbox_dir
         self.db_path = db_path
         self.db_lock = db_lock
         self.allowed_roots = allowed_roots
         self.viewer_rel = viewer_rel
+        self.auth_config = auth_config or auth.AuthConfig()
+        self.token_verifier = token_verifier
+        self.ask_limiter = ask_limiter
+        self.gcs = gcs
+        self.remote_images = remote_images
+        self.remote_images_lock = remote_images_lock
+        self._has_cache_control = False
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *args):
         pass
+
+    def send_header(self, keyword, value):
+        if str(keyword).lower() == "cache-control":
+            self._has_cache_control = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if self._is_firebase_auth() and not self._has_cache_control:
+            self.send_header("Cache-Control", "private, max-age=300")
+        self._has_cache_control = False
+        super().end_headers()
+
+    def _is_firebase_auth(self) -> bool:
+        return self.auth_config.mode == auth.AUTH_MODE_FIREBASE
+
+    def _current_session(self) -> auth.SessionInfo | None:
+        if not self._is_firebase_auth():
+            return None
+        return auth.get_session_from_headers(self.headers, self.auth_config)
+
+    def _require_auth(self, *, send_body: bool = True) -> tuple[bool, auth.SessionInfo | None]:
+        if not self._is_firebase_auth():
+            return True, None
+        session = self._current_session()
+        if session is None:
+            self._send_json(401, {"error": "Vyžadováno přihlášení."}, send_body=send_body)
+            return False, None
+        return True, session
 
     def _is_allowed_static_file(self, target: Path) -> bool:
         try:
@@ -169,14 +237,74 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return False
         return True
 
-    def _send_json(self, status: int, payload: dict) -> None:
+    def _try_serve_gcs_preview(self, *, send_body: bool = True) -> bool:
+        if self.gcs is None or self.inbox_dir is None:
+            return False
+        try:
+            inbox_root = self.inbox_dir.resolve()
+            target = Path(self.translate_path(self.path)).resolve()
+        except OSError:
+            return False
+        if not target.is_relative_to(inbox_root) or target == inbox_root:
+            return False
+        rel = target.relative_to(inbox_root)
+        if len(rel.parts) != 1 or not gcs_store._is_safe_flat_name(rel.name):
+            return False
+        if target.is_file():
+            return False
+        result = self.gcs.fetch_preview_image(rel.name)
+        if result is None:
+            self._send_json(404, {"error": "Náhled v GCS nebyl nalezen."}, send_body=send_body)
+            return True
+        data, content_type = result
+        self._send_bytes(200, data, content_type, send_body=send_body)
+        return True
+
+    def _send_json(
+        self,
+        status: int,
+        payload: dict,
+        *,
+        extra_headers: list[tuple[str, str]] | None = None,
+        send_body: bool = True,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for key, value in extra_headers or ():
+            self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(body)
+        if send_body:
+            self.wfile.write(body)
+
+    def _send_html(self, status: int, html: str, *, send_body: bool = True) -> None:
+        body = html.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if send_body:
+            self.wfile.write(body)
+
+    def _send_bytes(
+        self,
+        status: int,
+        data: bytes,
+        content_type: str,
+        *,
+        cache_control: str = "private, max-age=3600",
+        send_body: bool = True,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        if send_body:
+            self.wfile.write(data)
 
     def _send_docx(self, params: dict) -> None:
         assert self.output_dir is not None
@@ -201,17 +329,45 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def do_HEAD(self):
+    def _handle_get_or_head(self, *, send_body: bool) -> None:
         parsed = urlsplit(self.path)
-        if parsed.path.startswith("/api/"):
-            self._send_json(405, {"error": "Použij GET nebo POST."})
+        if parsed.path == "/healthz":
+            self._send_json(200, {"status": "ok"}, send_body=send_body)
             return
-        if self._guard_static_request():
-            super().do_HEAD()
+        if parsed.path == "/api/auth/config":
+            session = self._current_session()
+            self._send_json(200, self.auth_config.public_config(session), send_body=send_body)
+            return
 
-    def do_GET(self):
-        parsed = urlsplit(self.path)
+        if self._is_firebase_auth():
+            if parsed.path == "/" and self.viewer_rel:
+                self.send_response(302)
+                self.send_header("Location", f"/{self.viewer_rel}")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            if self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
+                session = self._current_session()
+                shell = render_page([], auth_config=self.auth_config.public_config(session))
+                self._send_html(200, shell, send_body=send_body)
+                return
+            ok, _ = self._require_auth(send_body=send_body)
+            if not ok:
+                return
+
+        if not send_body:
+            if parsed.path.startswith("/api/"):
+                self._send_json(405, {"error": "Použij GET nebo POST."}, send_body=False)
+                return
+            if self._try_serve_gcs_preview(send_body=False):
+                return
+            if self._guard_static_request():
+                super().do_HEAD()
+            return
+
         if not parsed.path.startswith("/api/"):
+            if self._try_serve_gcs_preview(send_body=True):
+                return
             if self._guard_static_request():
                 super().do_GET()
             return
@@ -221,6 +377,17 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
         params = parse_qs(parsed.query)
         try:
+            if parsed.path == "/api/records":
+                lock_ctx = self.remote_images_lock if self.remote_images_lock is not None else nullcontext()
+                with lock_ctx:
+                    remote_copy = set(self.remote_images) if self.remote_images is not None else None
+                records = load_records(
+                    self.output_dir,
+                    self.inbox_dir if self.inbox_dir is not None else self.output_dir,
+                    remote_images=remote_copy,
+                )
+                self._send_json(200, {"records": records})
+                return
             if parsed.path == "/api/export.docx":
                 self._send_docx(params)
                 return
@@ -266,32 +433,130 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
 
-    def do_POST(self):
-        parsed = urlsplit(self.path)
-        if parsed.path not in ("/api/alias", "/api/ask"):
-            self._send_json(404, {"error": "Neznámý endpoint."})
-            return
-        if self.output_dir is None or self.db_path is None:
-            self._send_json(503, {"error": "Korpusové API není inicializované."})
-            return
+    def do_HEAD(self):
+        self._handle_get_or_head(send_body=False)
 
+    def do_GET(self):
+        self._handle_get_or_head(send_body=True)
+
+    def _read_json_body(self) -> dict:
         try:
             length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self._send_json(400, {"error": "Neplatná hlavička Content-Length."})
-            return
+        except ValueError as exc:
+            raise ValueError("Neplatná hlavička Content-Length.") from exc
         if length <= 0 or length > MAX_API_BODY_BYTES:
-            self._send_json(400, {"error": "Neplatná velikost požadavku."})
+            raise ValueError("Neplatná velikost požadavku.")
+        raw_body = self.rfile.read(length).decode("utf-8")
+        body = json.loads(raw_body)
+        if not isinstance(body, dict):
+            raise ValueError("Tělo požadavku musí být JSON objekt.")
+        return body
+
+    def do_POST(self):
+        parsed = urlsplit(self.path)
+        if parsed.path == "/api/logout":
+            self._send_json(
+                200,
+                {"authenticated": False},
+                extra_headers=[
+                    ("Set-Cookie", auth.build_clear_cookie_header(secure=self.auth_config.cookie_secure))
+                ],
+            )
+            return
+
+        if parsed.path not in ("/api/session", "/api/alias", "/api/ask", "/api/sync"):
+            self._send_json(404, {"error": "Neznámý endpoint."})
+            return
+
+        if parsed.path != "/api/session":
+            ok, _ = self._require_auth()
+            if not ok:
+                return
+            if self.output_dir is None or self.db_path is None:
+                self._send_json(503, {"error": "Korpusové API není inicializované."})
+                return
+
+        lock_ctx = self.db_lock if self.db_lock is not None else nullcontext()
+
+        if parsed.path == "/api/sync":
+            if self.gcs is None:
+                self._send_json(400, {"error": "Synchronizace vyžaduje proměnnou GCS_BUCKET."})
+                return
+            try:
+                raw_len = self.headers.get("Content-Length")
+                if raw_len:
+                    length = int(raw_len)
+                    if length < 0 or length > MAX_API_BODY_BYTES:
+                        raise ValueError("Neplatná velikost požadavku.")
+                    if length > 0:
+                        self.rfile.read(length)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            try:
+                with lock_ctx:
+                    hotovo_stats = self.gcs.sync_hotovo_to_local(self.output_dir)
+                    sync_images_mode = os.environ.get("GCS_SYNC_IMAGES", "lazy").strip().lower()
+                    if sync_images_mode == "all" and self.inbox_dir is not None:
+                        preview_stats = self.gcs.sync_previews_to_local(self.inbox_dir)
+                    else:
+                        names = self.gcs.list_preview_names()
+                        img_lock = self.remote_images_lock if self.remote_images_lock is not None else nullcontext()
+                        with img_lock:
+                            if self.remote_images is not None:
+                                self.remote_images.clear()
+                                self.remote_images.update(names)
+                        preview_stats = {"available": len(names)}
+                    corpus_stats = korpus.build_corpus(self.output_dir, db_path=self.db_path)
+                self._send_json(
+                    200,
+                    {"synced": True, "hotovo": hotovo_stats, "previews": preview_stats, "corpus": corpus_stats},
+                )
+            except Exception as exc:
+                self._send_json(503, {"error": f"Synchronizace z GCS selhala: {exc}"})
             return
 
         try:
-            raw_body = self.rfile.read(length).decode("utf-8")
-            body = json.loads(raw_body)
-            if not isinstance(body, dict):
-                raise ValueError("Tělo požadavku musí být JSON objekt.")
+            body = self._read_json_body()
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            self._send_json(400, {"error": f"Neplatný JSON: {exc}"})
+            return
+        except ValueError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
 
-            lock_ctx = self.db_lock if self.db_lock is not None else nullcontext()
-            if parsed.path == "/api/alias":
+        if parsed.path == "/api/session":
+            if not self._is_firebase_auth():
+                self._send_json(400, {"error": "Přihlašování přes Firebase není aktivní (AUTH_MODE != firebase)."})
+                return
+            id_token = str(body.get("id_token") or body.get("idToken") or "")
+            try:
+                user = auth.verify_firebase_id_token(
+                    id_token,
+                    self.auth_config,
+                    verifier=self.token_verifier,
+                )
+            except auth.InvalidTokenError as exc:
+                self._send_json(401, {"error": str(exc)})
+                return
+            except auth.EmailNotAllowedError as exc:
+                self._send_json(403, {"error": str(exc)})
+                return
+            session_token = auth.sign_session(user["email"], user["sub"], self.auth_config)
+            cookie_hdr = auth.build_set_cookie_header(
+                session_token,
+                max_age=self.auth_config.session_ttl_seconds,
+                secure=self.auth_config.cookie_secure,
+            )
+            self._send_json(
+                200,
+                {"authenticated": True, "email": user["email"]},
+                extra_headers=[("Set-Cookie", cookie_hdr)],
+            )
+            return
+
+        if parsed.path == "/api/alias":
+            try:
                 entity_type = str(body.get("entity_type") or body.get("type") or "")
                 sources = body.get("sources")
                 if sources is None and "source" in body:
@@ -308,11 +573,28 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                         target=target,
                         db_path=self.db_path,
                     )
+                    if self.gcs is not None:
+                        try:
+                            self.gcs.upload_aliases(self.output_dir)
+                            result["gcs_synced"] = True
+                        except Exception as exc:
+                            self._send_json(
+                                503,
+                                {"error": f"Alias byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
+                            )
+                            return
                 self._send_json(200, result)
-                return
+            except (ValueError, TypeError) as exc:
+                self._send_json(400, {"error": str(exc)})
+            return
 
-            # POST /api/ask
+        # POST /api/ask
+        acquired_day: str | None = None
+        quota: dict | None = None
+        try:
             question = str(body.get("question") or body.get("q") or "")
+            if not question.strip():
+                raise ValueError("Otázka nesmí být prázdná.")
             lang = str(body.get("lang") or "")
             doc_type = str(body.get("doc_type") or body.get("type") or "")
             raw_yf = body.get("year_from")
@@ -320,6 +602,22 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             year_from = int(raw_yf) if raw_yf not in (None, "") else None
             year_to = int(raw_yt) if raw_yt not in (None, "") else None
             top_k = int(body.get("top_k") or 8)
+
+            if self.ask_limiter is not None:
+                allowed, quota = self.ask_limiter.try_acquire()
+                if not allowed:
+                    self._send_json(
+                        429,
+                        {
+                            "error": (
+                                f"Denní limit dotazů ({quota['limit']}/den) byl vyčerpán. "
+                                "Zkuste to prosím zítra."
+                            ),
+                            "daily_limit": quota,
+                        },
+                    )
+                    return
+                acquired_day = quota["date"]
 
             with lock_ctx:
                 result = rag.ask_archive(
@@ -331,14 +629,20 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                     year_to=year_to,
                     top_k=top_k,
                 )
+            if quota and quota.get("limit", 0) > 0:
+                result["daily_limit"] = quota
             self._send_json(200, result)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            self._send_json(400, {"error": f"Neplatný JSON: {exc}"})
         except (ValueError, TypeError) as exc:
+            if acquired_day is not None and self.ask_limiter is not None:
+                self.ask_limiter.refund(acquired_day)
             self._send_json(400, {"error": str(exc)})
         except modely.QuotaExhausted as exc:
+            if acquired_day is not None and self.ask_limiter is not None:
+                self.ask_limiter.refund(acquired_day)
             self._send_json(429, {"error": str(exc)})
         except Exception as exc:
+            if acquired_day is not None and self.ask_limiter is not None:
+                self.ask_limiter.refund(acquired_day)
             self._send_json(503, {"error": f"Chyba RAG dotazu: {exc}"})
 
 
@@ -347,24 +651,64 @@ def create_web_server(
     inbox_dir: Path,
     port: int = 8765,
     host: str = "127.0.0.1",
+    *,
+    auth_config: auth.AuthConfig | None = None,
+    token_verifier=None,
+    ask_daily_limit: int | None = None,
+    gcs: gcs_store.GcsStore | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
-    """Sestaví korpus.db a vytvoří lokální HTTP server s JSON API."""
+    """Sestaví korpus.db, volitelně synchronizuje data z GCS a vytvoří HTTP server."""
     load_dotenv()
+    cfg = auth_config if auth_config is not None else auth.AuthConfig.from_env()
+    store = gcs if gcs is not None else gcs_store.create_gcs_store_from_env()
+    limit = (
+        int(ask_daily_limit)
+        if ask_daily_limit is not None
+        else auth.daily_limit_from_env(auth_mode=cfg.mode)
+    )
+    ask_limiter = auth.DailyAskLimiter(limit)
+
     out_resolved = output_dir.resolve()
     inbox_resolved = inbox_dir.resolve()
+    remote_images: set[str] | None = None
+    if store is not None:
+        out_resolved.mkdir(parents=True, exist_ok=True)
+        inbox_resolved.mkdir(parents=True, exist_ok=True)
+        store.sync_hotovo_to_local(out_resolved)
+        sync_images_mode = os.environ.get("GCS_SYNC_IMAGES", "lazy").strip().lower()
+        if sync_images_mode == "all":
+            store.sync_previews_to_local(inbox_resolved)
+        else:
+            remote_images = store.list_preview_names()
+
     db_path = out_resolved / korpus.DB_FILENAME
     korpus.build_corpus(out_resolved, db_path=db_path)
+    if store is not None and cfg.mode != auth.AUTH_MODE_FIREBASE:
+        recs = load_records(out_resolved, inbox_resolved, remote_images=remote_images)
+        rejstrik.atomic_write_text(
+            out_resolved / "prohlizec.html",
+            render_page(recs, auth_config=cfg.public_config()),
+            encoding="utf-8",
+        )
 
     root, page_rel = _web_root_and_rel(output_dir, inbox_dir)
     db_lock = threading.Lock()
+    remote_images_lock = threading.Lock()
     handler = partial(
         _QuietHandler,
         directory=str(root),
         output_dir=out_resolved,
+        inbox_dir=inbox_resolved,
         db_path=db_path,
         db_lock=db_lock,
         allowed_roots=(out_resolved, inbox_resolved),
         viewer_rel=page_rel,
+        auth_config=cfg,
+        token_verifier=token_verifier,
+        ask_limiter=ask_limiter,
+        gcs=store,
+        remote_images=remote_images,
+        remote_images_lock=remote_images_lock,
     )
     server = ThreadingHTTPServer((host, port), handler)
     actual_port = server.server_address[1]
@@ -398,6 +742,7 @@ def serve_viewer(
 
 
 def main(argv: list = None) -> int:
+    load_dotenv()
     parser = argparse.ArgumentParser(description="Vygeneruje prohlížeč výsledků hotovo/prohlizec.html.")
     parser.add_argument("--inbox", type=Path, default=PROJECT_DIR / "inbox", help="složka s fotkami")
     parser.add_argument("--vystup", type=Path, default=PROJECT_DIR / "hotovo", help="složka s výsledky .json")
@@ -407,9 +752,25 @@ def main(argv: list = None) -> int:
     parser.add_argument("--neotvirej", action="store_true", help="u --web jen vypíše URL a neotevře okno prohlížeče")
     args = parser.parse_args(argv)
 
+    auth_cfg = auth.AuthConfig()
+    if args.web:
+        try:
+            auth_cfg = auth.AuthConfig.from_env()
+            auth.daily_limit_from_env(auth_mode=auth_cfg.mode)
+        except ValueError as exc:
+            print(f"✗ Chyba konfigurace: {exc}")
+            return 1
+        if os.environ.get("GCS_BUCKET", "").strip() or auth_cfg.mode == auth.AUTH_MODE_FIREBASE:
+            args.vystup.mkdir(parents=True, exist_ok=True)
+            args.inbox.mkdir(parents=True, exist_ok=True)
+
     if not args.vystup.is_dir():
         print(f"Složka {args.vystup} neexistuje – nejdřív spusť prepis.py.")
         return 1
+    if args.web and auth_cfg.mode == auth.AUTH_MODE_FIREBASE:
+        serve_viewer(args.vystup, args.inbox, port=args.port, open_browser=not args.neotvirej, host=args.host)
+        return 0
+
     page_path, records = write_viewer(args.vystup, args.inbox)
     missing_photos = sum(1 for record in records if not record["photo_url"])
     print(f"✓ {page_path} ({len(records)} stran)"
