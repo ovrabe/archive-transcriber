@@ -1,0 +1,34 @@
+# Soukromé fotografie, přepisy a klíče nesmí nikdy vstoupit do Docker image
+inbox/
+inbox/*
+hotovo/
+hotovo/*
+web_nahledy/
+web_nahledy/*
+ground_truth/
+ground_truth/*
+.env
+.env.*
+
+# Správa verzí a lokální vývojová prostředí
+.git/
+.gitignore
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.DS_Store
+
+# Testy, dokumentace a lokální skripty (prompts/*.md a sablony/ v image zůstávají)
+tests/
+docs/
+assets/
+examples/
+scripts/
+README.md
+CLAUDE.md
+GEMINI.md
+requirements-dev.txt
+pytest.ini

@@ -204,13 +204,13 @@ def extract_entities_with_gemini(client: genai.Client, analysis: struktura.PageA
     return _parse_gemini_schema(response, struktura.TextEntities), usage
 
 
-def resize_to_jpeg(image_path: Path, max_edge: int = CLAUDE_MAX_EDGE_PX) -> bytes:
-    """Otočí fotku podle EXIF, zmenší ji a vrátí bajty JPEGu (pro Clauda i náhled HEIC v prohlížeči)."""
+def resize_to_jpeg(image_path: Path, max_edge: int = CLAUDE_MAX_EDGE_PX, quality: int = 90) -> bytes:
+    """Otočí fotku podle EXIF, zmenší ji a vrátí bajty JPEGu (pro Clauda i webové náhledy)."""
     with Image.open(image_path) as image:
         image = ImageOps.exif_transpose(image).convert("RGB")
         image.thumbnail((max_edge, max_edge))
         buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=90)
+        image.save(buffer, format="JPEG", quality=quality)
     return buffer.getvalue()
 
 

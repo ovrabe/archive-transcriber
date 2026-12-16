@@ -10,6 +10,7 @@ __pycache__/
 # Fotky, výsledky i ruční přepisy jsou obsah archivních listin – do gitu jen struktura složek
 inbox/*
 hotovo/*
+web_nahledy/
 ground_truth/*
 !inbox/.gitkeep
 !hotovo/.gitkeep

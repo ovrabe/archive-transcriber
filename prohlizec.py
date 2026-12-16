@@ -56,12 +56,22 @@ def _safe_photo_path(inbox_dir: Path, image_name: str):
     return candidate
 
 
+def _resolve_display_photo(inbox_dir: Path, output_dir: Path, image_name: str) -> Path | None:
+    """Najde obrázek v inbox/ nebo jeho předvygenerovaný JPEG náhled (<název>.jpg)."""
+    photo = _safe_photo_path(inbox_dir, image_name)
+    if photo is not None and photo.is_file():
+        return _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
+    jpg_preview = _safe_photo_path(inbox_dir, f"{image_name}.jpg")
+    if jpg_preview is not None and jpg_preview.is_file():
+        return jpg_preview
+    return None
+
+
 def load_records(output_dir: Path, inbox_dir: Path) -> list:
     records = rejstrik.load_records(output_dir)
     for record in records:
-        photo = _safe_photo_path(inbox_dir, str(record.get("image", "")))
-        if photo is not None and photo.exists():
-            display_photo = _heic_preview(photo, output_dir) if photo.suffix.lower() in (".heic", ".heif") else photo
+        display_photo = _resolve_display_photo(inbox_dir, output_dir, str(record.get("image", "")))
+        if display_photo is not None:
             # Cesta relativně k výstupní složce, aby stránka fungovala i po přesunutí celého projektu.
             record["photo_url"] = quote(os.path.relpath(display_photo.resolve(), output_dir.resolve()))
         else:
