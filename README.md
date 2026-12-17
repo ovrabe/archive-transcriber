@@ -88,6 +88,7 @@ python prepis.py --jazyk es --kontext "Sevilla, 1643, notářský zápis"
 | `--znovu` | přepsat i fotky, které už výsledek mají |
 | `--jen-claude` | nevolat Gemini, použít jeho dřívější přepis |
 | `--jen-gemini` | celou pipeline (přepis, kontrolu i entity) pustit jen přes Gemini API |
+| `--jen-prepis` | jen transliterace a rozpis zkratek – bez překladu, regestu a extrakce entit (funguje i v `davka.py` a `porovnej.py`) |
 | `--usporny` | úspornější modely: `gemini-4-hydrogen` (`LOW`) + `claude-sonnet-5-5` (u `--jen-gemini` čistě Google `Hydrogen LOW` + `Flash` entity) |
 
 ### Práce s korpusem, RAG a exporty

@@ -120,7 +120,7 @@ def fake_api(monkeypatch):
             raise modely.QuotaExhausted("Vyčerpaný limit Gemini. Zkuste to znovu za 15 h 37 min.")
         return "SUROVÝ PŘEPIS", naklady.Usage(model or "gemini-3.8-flash", 1000, 2000)
 
-    def fake_claude(client, image_path, transcription, language, context, model=""):
+    def fake_claude(client, image_path, transcription, language, context, model="", translit_only=False):
         return sample_analysis(), naklady.Usage(model or "claude-opus-5-5", 5000, 3000)
 
     monkeypatch.setenv("GEMINI_API_KEY", "test")

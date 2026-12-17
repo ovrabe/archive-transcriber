@@ -22,6 +22,10 @@ VARIANTS: dict[str, list[str]] = {
     "hybrid-usporny": ["--usporny"],
     "hybrid-plny": [],
     "google-plny": ["--jen-gemini"],
+    "google-usporny-prepis": ["--jen-gemini", "--usporny", "--jen-prepis"],
+    "hybrid-usporny-prepis": ["--usporny", "--jen-prepis"],
+    "hybrid-plny-prepis": ["--jen-prepis"],
+    "google-plny-prepis": ["--jen-gemini", "--jen-prepis"],
 }
 DEFAULT_VARIANTS = ["google-usporny", "hybrid-usporny", "hybrid-plny"]
 
@@ -34,12 +38,16 @@ def _build_prepis_argv(
     inbox_dir: Path,
     variant_output_dir: Path,
     znovu: bool,
+    jen_prepis: bool = False,
 ) -> list[str]:
+    flags = list(VARIANTS[variant])
+    if jen_prepis and "--jen-prepis" not in flags:
+        flags.append("--jen-prepis")
     argv = [
         "--jazyk", jazyk,
         "--inbox", str(inbox_dir),
         "--vystup", str(variant_output_dir),
-        *VARIANTS[variant],
+        *flags,
     ]
     if kontext:
         argv.extend(["--kontext", kontext])
@@ -66,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--varianty", nargs="+", choices=list(VARIANTS), default=DEFAULT_VARIANTS,
                         help="kombinace modelů ke spuštění (výchozí google-usporny hybrid-usporny hybrid-plny)")
     parser.add_argument("--znovu", action="store_true", help="přepsat i fotky, které už ve složce varianty výstup mají")
+    parser.add_argument("--jen-prepis", action="store_true",
+                        help="spustit zvolené varianty jen v režimu transliterace (bez překladu a entit)")
     parser.add_argument("--dry-run", action="store_true",
                         help="nevolat API, jen vypsat plán variant a počet připravených snímků")
     parser.add_argument("--csv", type=Path, default=None, help="uložit srovnávací tabulku do CSV")
@@ -91,8 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Plán benchmarku ({len(images)} snímků v {args.inbox}, {matched_gt} má referenci v {args.ground_truth}):")
         for variant in args.varianty:
             variant_dir = args.vystup / variant
-            flags = " ".join(VARIANTS[variant]) or "(výchozí hybrid: Gemini + Claude)"
-            print(f"  - {variant:<16} → {variant_dir} [{flags}]")
+            flags = list(VARIANTS[variant])
+            if args.jen_prepis and "--jen-prepis" not in flags:
+                flags.append("--jen-prepis")
+            flags_label = " ".join(flags) or "(výchozí hybrid: Gemini + Claude)"
+            print(f"  - {variant:<22} → {variant_dir} [{flags_label}]")
         print("Režim --dry-run: žádné API nebylo voláno.")
         return 0
 
@@ -110,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
                 inbox_dir=args.inbox,
                 variant_output_dir=variant_dir,
                 znovu=args.znovu,
+                jen_prepis=args.jen_prepis,
             )
         )
         if rc != 0:

@@ -101,10 +101,11 @@ def create_clients(need_gemini: bool = True, need_claude: bool = True) -> tuple:
     return gemini_client, claude_client
 
 
-def prompt_version() -> str:
-    """Krátký otisk obou promptů: z uloženého výsledku pak jde zpětně poznat, jakým zadáním vznikl."""
+def prompt_version(translit_only: bool = False) -> str:
+    """Krátký otisk promptů: z uloženého výsledku pak jde zpětně poznat, jakým zadáním vznikl."""
     digest = hashlib.sha256()
-    for name in ("prepis.md", "kontrola_preklad.md", "udaje.md"):
+    names = ("prepis.md", "kontrola_prepis.md") if translit_only else ("prepis.md", "kontrola_preklad.md", "udaje.md")
+    for name in names:
         digest.update((PROMPTS_DIR / name).read_bytes())
     return digest.hexdigest()[:10]
 
@@ -171,21 +172,32 @@ def transcribe_with_gemini(client: genai.Client, image_path: Path, language: str
     return response.text.strip(), usage
 
 
+def review_spec(translit_only: bool) -> tuple[str, type]:
+    """Vrátí (název promptu, Pydantic schéma) pro 2. krok podle režimu."""
+    if translit_only:
+        return "kontrola_prepis.md", struktura.TransliterationAnalysis
+    return "kontrola_preklad.md", struktura.PageAnalysis
+
+
 def review_with_gemini(client: genai.Client, image_path: Path, transcription: str,
-                       language: str, context: str, model: str = "", thinking_level: str = "") -> tuple:
-    """Kontrola přepisu, rozpis zkratek a překlad přes Gemini se strukturovaným výstupem."""
+                       language: str, context: str, model: str = "", thinking_level: str = "",
+                       translit_only: bool = False) -> tuple:
+    """Kontrola přepisu, rozpis zkratek a případný překlad přes Gemini se strukturovaným výstupem."""
     model = model or gemini_review_model()
+    prompt_name, schema = review_spec(translit_only)
     user_text = (f"Jazyk a písmo: {language}\nKontext: {context or 'neuveden'}\n\n"
                  f"Strojový přepis:\n<prepis>\n{transcription}\n</prepis>")
     config = types.GenerateContentConfig(
-        system_instruction=load_prompt("kontrola_preklad.md"),
+        system_instruction=load_prompt(prompt_name),
         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
         response_mime_type="application/json",
-        response_schema=struktura.PageAnalysis,
+        response_schema=schema,
         thinking_config=_thinking_config(thinking_level),
     )
     response, usage = _call_gemini(client, model, [_image_part(image_path), user_text], config)
-    return _parse_gemini_schema(response, struktura.PageAnalysis), usage
+    parsed = _parse_gemini_schema(response, schema)
+    analysis = parsed.to_page_analysis() if isinstance(parsed, struktura.TransliterationAnalysis) else parsed
+    return analysis, usage
 
 
 def extract_entities_with_gemini(client: genai.Client, analysis: struktura.PageAnalysis,
@@ -220,17 +232,19 @@ def image_for_claude(image_path: Path) -> str:
 
 
 def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcription: str,
-                       language: str, context: str, model: str = "") -> tuple:
-    # parse() pošle tvar odpovědi API a výsledek rovnou zkontroluje proti struktura.PageAnalysis.
+                       language: str, context: str, model: str = "",
+                       translit_only: bool = False) -> tuple:
+    prompt_name, schema = review_spec(translit_only)
+    # parse() pošle tvar odpovědi API a výsledek rovnou zkontroluje proti zvolenému schématu.
     response = client.beta.messages.parse(
         model=model or claude_model(),
         max_tokens=16000,
         output_config={"effort": "high"},
-        output_format=struktura.PageAnalysis,
+        output_format=schema,
         # Když Claude požadavek odmítne, API ho samo zopakuje na záložním modelu.
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
-        system=load_prompt("kontrola_preklad.md"),
+        system=load_prompt(prompt_name),
         messages=[{
             "role": "user",
             "content": [
@@ -248,9 +262,11 @@ def review_with_claude(client: anthropic.Anthropic, image_path: Path, transcript
         raise RuntimeError("Claudova odpověď byla useknutá (došel limit délky).")
     if response.parsed_output is None:
         raise RuntimeError("Claude nevrátil strukturovanou odpověď.")
+    parsed = response.parsed_output
+    analysis = parsed.to_page_analysis() if isinstance(parsed, struktura.TransliterationAnalysis) else parsed
     # response.model, ne nastavený model: při odmítnutí mohl odpovědět záložní model s jinou cenou.
-    return response.parsed_output, naklady.Usage(response.model, response.usage.input_tokens,
-                                                 response.usage.output_tokens)
+    return analysis, naklady.Usage(response.model, response.usage.input_tokens,
+                                   response.usage.output_tokens)
 
 
 def extract_entities(client: anthropic.Anthropic, analysis: struktura.PageAnalysis,

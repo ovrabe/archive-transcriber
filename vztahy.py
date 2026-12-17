@@ -80,11 +80,12 @@ def backfill_relations(
             print(f"– {path.name}: není záznam strany, přeskakuji")
             continue
 
-        has_relations = "relations" in entities and isinstance(entities["relations"], list)
+        was_translit_only = record.get("entity_model") == "—"
+        has_relations = not was_translit_only and "relations" in entities and isinstance(entities["relations"], list)
         if has_relations and not overwrite:
             print(f"– {record.get('image', path.name)}: vztahy už jsou doplněné, přeskakuji (--znovu pro přepsání)")
             continue
-        target_records.append((path, record))
+        target_records.append((path, record, was_translit_only))
 
     if not target_records:
         return 0, []
@@ -99,8 +100,9 @@ def backfill_relations(
 
     failures = 0
     pages: list[list[naklady.Usage]] = []
+    updated_full_entities = False
 
-    for index, (record_path, record) in enumerate(target_records):
+    for index, (record_path, record, was_translit_only) in enumerate(target_records):
         image_name = str(record.get("image") or record_path.stem)
         analysis_dict = record["analysis"]
         analysis_input = SimpleNamespace(
@@ -126,8 +128,9 @@ def backfill_relations(
             print(f"✗ {image_name}: {type(error).__name__}: {error}")
             continue
 
-        if replace_all_entities:
+        if replace_all_entities or was_translit_only:
             record["entities"] = extracted.model_dump()
+            updated_full_entities = True
         else:
             record["entities"]["relations"] = [r.model_dump() for r in extracted.relations]
 
@@ -157,7 +160,7 @@ def backfill_relations(
         )
 
     if pages:
-        if replace_all_entities:
+        if updated_full_entities:
             rejstrik.write_index(output_dir)
         korpus.build_corpus(output_dir)
         if (output_dir / "prohlizec.html").exists() or (explicit_inbox and inbox_dir.is_dir()):

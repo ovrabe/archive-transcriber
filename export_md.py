@@ -68,10 +68,10 @@ def render(record: dict) -> str:
         f"+ {record['entity_model']}, "
         f"prompty {record['prompt_version']}",
         f"- **Spotřeba:** {usage}\n",
-        f"## Regest\n\n{analysis['summary_cs']}\n",
+        f"## Regest\n\n{analysis['summary_cs'] or '*(přeskočeno v režimu --jen-prepis)*'}\n",
         f"## Opravený doslovný přepis\n\n```\n{analysis['corrected_transcription']}\n```\n",
         f"## Rozepsaná verze\n\n```\n{analysis['expanded_transcription']}\n```\n",
-        f"## Překlad do češtiny\n\n{analysis['translation_cs']}\n",
+        f"## Překlad do češtiny\n\n{analysis['translation_cs'] or '*(přeskočeno v režimu --jen-prepis)*'}\n",
         "## Sporná místa\n",
         _table(["řádek", "Gemini", "Claude", "proč"],
                [[d["line"], d["gemini_reading"], d["claude_reading"], d["reason"]]

@@ -17,6 +17,7 @@ import modely
 import naklady
 import prohlizec
 import rejstrik
+import struktura
 
 PROJECT_DIR = Path(__file__).parent
 INBOX_DIR = PROJECT_DIR / "inbox"
@@ -34,7 +35,7 @@ LANGUAGES = {
 
 def build_record(image_path: Path, language_hint: str, context: str, transcription: str, analysis,
                  entities, usages: list, gemini_model: str = "", review_model: str = "",
-                 entities_model: str = "") -> dict:
+                 entities_model: str = "", prompt_ver: str = "") -> dict:
     """Vše o jedné straně v jednom záznamu. Ukládá se jako JSON a z něj vzniká .md i databáze."""
     return {
         "image": image_path.name,
@@ -42,7 +43,7 @@ def build_record(image_path: Path, language_hint: str, context: str, transcripti
         "gemini_model": gemini_model or modely.gemini_model(),
         "claude_model": review_model or modely.claude_model(),
         "entity_model": entities_model or modely.entity_model(),
-        "prompt_version": modely.prompt_version(),
+        "prompt_version": prompt_ver or modely.prompt_version(),
         "language_hint": language_hint,
         "context": context,
         "gemini_transcription": transcription,
@@ -108,6 +109,8 @@ def main(argv: list = None) -> int:
                       help="celou pipeline (přepis, kontrolu i entity) zpracovat jen přes Gemini API")
     parser.add_argument("--usporny", action="store_true",
                         help="úspornější modely: Hydrogen (LOW) + Claude Sonnet (nebo čistě Google u --jen-gemini)")
+    parser.add_argument("--jen-prepis", action="store_true",
+                        help="jen transliterace a kontrola zkratek – bez překladu, regestu a extrakce entit")
     # Jiné složky slouží hlavně testům, aby nikdy nesáhly na skutečné inbox/ a hotovo/.
     parser.add_argument("--inbox", type=Path, default=INBOX_DIR, help="složka s fotkami (výchozí inbox/)")
     parser.add_argument("--vystup", type=Path, default=OUTPUT_DIR, help="složka pro výsledky (výchozí hotovo/)")
@@ -141,6 +144,8 @@ def main(argv: list = None) -> int:
     review_kw = ({"model": "gemini-4-hydrogen", "thinking_level": "LOW"} if (args.jen_gemini and args.usporny)
                  else {"model": "claude-sonnet-5-5"} if (not args.jen_gemini and args.usporny)
                  else {})
+    if args.jen_prepis:
+        review_kw["translit_only"] = True
     entity_kw = {"model": "gemini-3.8-flash", "thinking_level": "LOW"} if (args.jen_gemini and args.usporny) else {}
     args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
@@ -167,18 +172,24 @@ def main(argv: list = None) -> int:
                 transcription, gemini_usage = modely.transcribe_with_gemini(
                     gemini_client, image_path, language, args.kontext, **transcribe_kw)
             if args.jen_gemini:
-                print(f"… {image_path.name}: kontrola a překlad (Gemini)")
+                print(f"… {image_path.name}: kontrola{' transliterace' if args.jen_prepis else ' a překlad'} (Gemini)")
                 analysis, review_usage = modely.review_with_gemini(
                     gemini_client, image_path, transcription, language, args.kontext, **review_kw)
-                print(f"… {image_path.name}: osoby, místa, data (Gemini)")
-                entities, entity_usage = modely.extract_entities_with_gemini(
-                    gemini_client, analysis, **entity_kw)
+                if args.jen_prepis:
+                    entities, entity_usage = struktura.empty_entities(), None
+                else:
+                    print(f"… {image_path.name}: osoby, místa, data (Gemini)")
+                    entities, entity_usage = modely.extract_entities_with_gemini(
+                        gemini_client, analysis, **entity_kw)
             else:
-                print(f"… {image_path.name}: kontrola a překlad (Claude)")
+                print(f"… {image_path.name}: kontrola{' transliterace' if args.jen_prepis else ' a překlad'} (Claude)")
                 analysis, review_usage = modely.review_with_claude(
                     claude_client, image_path, transcription, language, args.kontext, **review_kw)
-                print(f"… {image_path.name}: osoby, místa, data (text)")
-                entities, entity_usage = modely.extract_entities(claude_client, analysis)
+                if args.jen_prepis:
+                    entities, entity_usage = struktura.empty_entities(), None
+                else:
+                    print(f"… {image_path.name}: osoby, místa, data (text)")
+                    entities, entity_usage = modely.extract_entities(claude_client, analysis)
         except modely.QuotaExhausted as error:
             # Další fotky by narazily na stejný limit; hotové se při příštím spuštění přeskočí.
             failures += 1
@@ -189,12 +200,15 @@ def main(argv: list = None) -> int:
             print(f"✗ {image_path.name}: {type(error).__name__}: {error}")
             continue
         # Uložený přepis od Gemini už byl zaplacený dřív, do ceny této strany se nepočítá.
-        usages = [review_usage, entity_usage] if args.jen_claude else [gemini_usage, review_usage, entity_usage]
+        usages = [review_usage] if args.jen_claude else [gemini_usage, review_usage]
+        if entity_usage is not None:
+            usages.append(entity_usage)
         record = build_record(
             image_path, args.jazyk, args.kontext, transcription, analysis, entities, usages,
             gemini_model=stored_model or gemini_usage.model,
             review_model=review_usage.model,
-            entities_model=entity_usage.model,
+            entities_model=entity_usage.model if entity_usage is not None else "—",
+            prompt_ver=modely.prompt_version(translit_only=args.jen_prepis),
         )
         rejstrik.atomic_write_text(record_path, json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         rejstrik.atomic_write_text(output_path, export_md.render(record), encoding="utf-8")

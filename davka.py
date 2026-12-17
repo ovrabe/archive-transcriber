@@ -130,11 +130,12 @@ def _submit_gemini_transcribe(client, inbox_dir: Path, state: dict) -> str:
 def _submit_gemini_review(client, state: dict) -> str:
     _, (model, thinking), _ = _gemini_models(state)
     language = prepis.LANGUAGES[state["jazyk"]]
+    prompt_name, schema = modely.review_spec(bool(state.get("jen_prepis")))
     config = types.GenerateContentConfig(
-        system_instruction=modely.load_prompt("kontrola_preklad.md"),
+        system_instruction=modely.load_prompt(prompt_name),
         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
         response_mime_type="application/json",
-        response_schema=struktura.PageAnalysis,
+        response_schema=schema,
         thinking_config=modely._thinking_config(thinking),
     )
     requests = []
@@ -187,8 +188,9 @@ def _chunk_anthropic_requests(requests: list[dict], max_bytes: int = ANTHROPIC_M
 def _submit_anthropic_review(claude_client, inbox_dir: Path, state: dict) -> list[str]:
     model = _claude_review_model(state)
     language = prepis.LANGUAGES[state["jazyk"]]
-    system = modely.load_prompt("kontrola_preklad.md")
-    schema = anthropic.transform_schema(struktura.PageAnalysis)
+    prompt_name, schema_cls = modely.review_spec(bool(state.get("jen_prepis")))
+    system = modely.load_prompt(prompt_name)
+    schema = anthropic.transform_schema(schema_cls)
     custom_id_map, requests = {}, []
     for idx, image_name in enumerate(state["active_images"]):
         cid = f"p-{idx}"
@@ -306,30 +308,34 @@ def _make_usage(model: str, raw_usage: dict) -> dict:
             "cost_usd": usage.cost_usd, "batch": True}
 
 
-def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_results: dict) -> int:
+def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_results: dict | None = None) -> int:
     pages = []
     failures = state.get("failures", 0)
+    translit_only = bool(state.get("jen_prepis"))
     for image_name in state["active_images"]:
-        text, raw_usage, err = entity_results.get(image_name, ("", None, "chybí odpověď v dávce"))
-        if err or not text:
-            failures += 1
-            print(f"✗ {image_name} (entity): {err or 'prázdná odpověď'}")
-            continue
-        try:
-            entities = struktura.TextEntities.model_validate_json(text)
-        except Exception as exc:
-            failures += 1
-            print(f"✗ {image_name} (entity): {type(exc).__name__}: {exc}")
-            continue
+        if translit_only:
+            entities = struktura.empty_entities()
+            e_u = None
+        else:
+            text, raw_usage, err = (entity_results or {}).get(image_name, ("", None, "chybí odpověď v dávce"))
+            if err or not text:
+                failures += 1
+                print(f"✗ {image_name} (entity): {err or 'prázdná odpověď'}")
+                continue
+            try:
+                entities = struktura.TextEntities.model_validate_json(text)
+            except Exception as exc:
+                failures += 1
+                print(f"✗ {image_name} (entity): {type(exc).__name__}: {exc}")
+                continue
+            e_u = _make_usage(state["phase_model"], raw_usage)
 
         analysis = struktura.PageAnalysis.model_validate(state["analyses"][image_name]["analysis"])
         t_info = state["transcriptions"][image_name]
         r_u = state["analyses"][image_name]["usage"]
-        e_u = _make_usage(state["phase_model"], raw_usage)
-        usages = [
-            naklady.Usage(r_u["model"], r_u["input_tokens"], r_u["output_tokens"], batch=True),
-            naklady.Usage(e_u["model"], e_u["input_tokens"], e_u["output_tokens"], batch=True),
-        ]
+        usages = [naklady.Usage(r_u["model"], r_u["input_tokens"], r_u["output_tokens"], batch=True)]
+        if e_u is not None:
+            usages.append(naklady.Usage(e_u["model"], e_u["input_tokens"], e_u["output_tokens"], batch=True))
         if not state.get("jen_claude"):
             t_u = t_info["usage"]
             usages.insert(0, naklady.Usage(t_u["model"], t_u["input_tokens"], t_u["output_tokens"], batch=True))
@@ -341,7 +347,9 @@ def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_res
         record = prepis.build_record(
             image_path, state["jazyk"], state["kontext"], t_info["text"],
             analysis, entities, usages,
-            gemini_model=gemini_model, review_model=r_u["model"], entities_model=e_u["model"],
+            gemini_model=gemini_model, review_model=r_u["model"],
+            entities_model=e_u["model"] if e_u is not None else "—",
+            prompt_ver=modely.prompt_version(translit_only=translit_only),
         )
         stem = image_path.stem
         rejstrik.atomic_write_text(output_dir / f"{stem}.json", json.dumps(record, ensure_ascii=False, indent=2))
@@ -396,6 +404,7 @@ def cmd_odeslat(args) -> int:
         "jen_gemini": args.jen_gemini,
         "jen_claude": args.jen_claude,
         "usporny": args.usporny,
+        "jen_prepis": args.jen_prepis,
         "active_images": [],
         "uploaded_files": {},
         "transcriptions": {},
@@ -414,11 +423,13 @@ def cmd_odeslat(args) -> int:
         if not state["active_images"]:
             print("Žádná fotka nemá uložený přepis od Gemini.")
             return 0
-        print(f"… Odesílám Claude dávku ({len(state['active_images'])} stran, kontrola a překlad)")
+        print(f"… Odesílám Claude dávku ({len(state['active_images'])} stran, "
+              f"{'kontrola transliterace' if state['jen_prepis'] else 'kontrola a překlad'})")
         job_ids = _submit_anthropic_review(claude_client, args.inbox, state)
     else:
         state["active_images"] = [p.name for p in pending]
-        print(f"… Nahrávám {len(pending)} fotek a odesílám Gemini dávku (fáze 1/3: přepis)")
+        total_phases = 2 if state["jen_prepis"] else 3
+        print(f"… Nahrávám {len(pending)} fotek a odesílám Gemini dávku (fáze 1/{total_phases}: přepis)")
         job_ids = [_submit_gemini_transcribe(gemini_client, args.inbox, state)]
 
     _save_state(args.vystup, state)
@@ -502,10 +513,13 @@ def cmd_pokracovat(args) -> int:
         else:
             job_ids = _submit_anthropic_review(claude_client, args.inbox, state)
         _save_state(args.vystup, state)
-        print(f"✓ Přepisy staženy ({len(next_images)} stran), odeslána fáze 2/3 (kontrola): {', '.join(job_ids)}")
+        total_phases = 2 if state.get("jen_prepis") else 3
+        print(f"✓ Přepisy staženy ({len(next_images)} stran), odeslána fáze 2/{total_phases} (kontrola): {', '.join(job_ids)}")
         return 0
 
     if phase == "review":
+        translit_only = bool(state.get("jen_prepis"))
+        _, schema_cls = modely.review_spec(translit_only)
         next_images = []
         for image_name in state["active_images"]:
             text, raw_usage, err = results.get(image_name, ("", None, "chybí odpověď v dávce"))
@@ -514,7 +528,8 @@ def cmd_pokracovat(args) -> int:
                 print(f"✗ {image_name} (kontrola): {err or 'prázdná odpověď'}")
                 continue
             try:
-                analysis = struktura.PageAnalysis.model_validate_json(text)
+                parsed = schema_cls.model_validate_json(text)
+                analysis = parsed.to_page_analysis() if isinstance(parsed, struktura.TransliterationAnalysis) else parsed
             except Exception as exc:
                 state["failures"] += 1
                 print(f"✗ {image_name} (kontrola): {type(exc).__name__}: {exc}")
@@ -528,6 +543,8 @@ def cmd_pokracovat(args) -> int:
         if not next_images:
             _state_path(args.vystup).unlink(missing_ok=True)
             return 1
+        if translit_only:
+            return _finalize_outputs(args.inbox, args.vystup, state)
         if state["jen_gemini"]:
             job_ids = [_submit_gemini_entities(gemini_client, state)]
         else:
@@ -556,6 +573,7 @@ def main(argv: list = None) -> int:
     mode.add_argument("--jen-gemini", action="store_true", help="celá dávka čistě přes Gemini Batch API")
     mode.add_argument("--jen-claude", action="store_true", help="Claude kontrola + entity nad uloženým přepisem")
     send.add_argument("--usporny", action="store_true", help="Hydrogen (LOW) + Sonnet (nebo čistě Google)")
+    send.add_argument("--jen-prepis", action="store_true", help="jen transliterace a rozpis zkratek bez entit")
     send.add_argument("--inbox", type=Path, default=prepis.INBOX_DIR)
     send.add_argument("--vystup", type=Path, default=prepis.OUTPUT_DIR)
 

@@ -701,7 +701,9 @@ function renderDetail(r) {
     activeTab = index;
     if (persist) saveTab(index);
     [...tabBar.children].forEach((b, i) => { if (!b.classList.contains("copy-btn")) b.classList.toggle("on", i === index); });
-    const next = markedText(tabs[index][1] || "", found, tabs[index][2], targetLine); textBox.replaceWith(next); textBox = next;
+    const isTranslitOnly = r.entity_model === "—";
+    const tabText = tabs[index][1] || (isTranslitOnly && (index === 0 || index === 3) ? "(přeskočeno v režimu --jen-prepis)" : "");
+    const next = markedText(tabText, found, tabs[index][2], targetLine); textBox.replaceWith(next); textBox = next;
   };
   tabs.forEach(([label], i) => {
     const b = el("button", "", label);

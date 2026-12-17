@@ -19,7 +19,7 @@ def record_for(analysis, entities=None):
                                entities or sample_entities(), usages)
 
 
-@pytest.mark.parametrize("model_cls", [struktura.PageAnalysis, struktura.TextEntities])
+@pytest.mark.parametrize("model_cls", [struktura.PageAnalysis, struktura.TextEntities, struktura.TransliterationAnalysis])
 def test_schema_is_accepted_form_for_api(model_cls):
     schema = anthropic.transform_schema(model_cls)
 

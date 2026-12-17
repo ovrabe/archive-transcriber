@@ -116,3 +116,47 @@ class TextEntities(BaseModel):
     amounts: list[Amount]
     topics: list[str]
     relations: list[Relation]
+
+
+class TransliterationAnalysis(BaseModel):
+    """Úsporné volání s fotkou pro režim --jen-prepis: kontrola transliterace bez překladu a regestu."""
+    corrected_transcription: str
+    expanded_transcription: str
+    disputed_readings: list[DisputedReading]
+    language: str
+    script: str
+    photo_quality: PhotoQuality
+
+    def to_page_analysis(self) -> PageAnalysis:
+        """Převede lehkou odpověď na jednotný PageAnalysis, aby fungovaly všechny exporty i prohlížeč."""
+        return PageAnalysis(
+            corrected_transcription=self.corrected_transcription,
+            expanded_transcription=self.expanded_transcription,
+            translation_cs="",
+            disputed_readings=self.disputed_readings,
+            summary_cs="",
+            language=self.language,
+            script=self.script,
+            document_type="transliterace",
+            continuity="nejasné",
+            visible_archival_data=VisibleArchivalData(archive_stamp="", call_number="", folio=""),
+            physical_features=PhysicalFeatures(
+                document_form="nejasné", autograph_signature="nejasné", hands_count=0, other_features=""
+            ),
+            photo_quality=self.photo_quality,
+        )
+
+
+def empty_entities() -> TextEntities:
+    """Prázdná struktura entit pro režim --jen-prepis (krok 3 se nevolá)."""
+    return TextEntities(
+        document_date=DateInfo(as_written="", normalized="", meaning="", quote="", uncertain=False),
+        place_of_issue=Place(name_as_written="", name_modern="", role="místo vydání", quote="", uncertain=False),
+        persons=[],
+        places=[],
+        organizations=[],
+        dates_mentioned=[],
+        amounts=[],
+        topics=[],
+        relations=[],
+    )
