@@ -286,3 +286,91 @@ def test_chunk_anthropic_requests_splits_over_limit():
     chunks = davka._chunk_anthropic_requests(reqs, max_bytes=300)
     assert len(chunks) >= 2
     assert sum(len(c) for c in chunks) == 5
+
+
+def test_entities_failure_preserves_state_and_retries_only_failed(monkeypatch, folders, capsys):
+    inbox, output = folders
+    make_image(inbox / "a.jpg")
+    make_image(inbox / "b.jpg")
+
+    fake_gemini = FakeBatchClient({
+        "transcribe": [
+            {"key": "a.jpg", "response": _gemini_resp("PŘEPIS A", 1000, 400, 100)},
+            {"key": "b.jpg", "response": _gemini_resp("PŘEPIS B", 1000, 400, 100)},
+        ],
+    })
+
+    class RetryAnthropicClient(FakeAnthropicBatchClient):
+        def _results(self, bid):
+            idx = int(bid.split("_")[-1]) - 1
+            if idx == 1:
+                # 1. pokus o entity: a.jpg projde, b.jpg spadne na max_tokens
+                return [
+                    SimpleNamespace(
+                        custom_id="p-0",
+                        result=SimpleNamespace(
+                            type="succeeded",
+                            message=SimpleNamespace(
+                                model="claude-haiku-5-5",
+                                stop_reason="end_turn",
+                                content=[SimpleNamespace(type="text", text=sample_entities().model_dump_json())],
+                                usage=SimpleNamespace(input_tokens=800, output_tokens=300),
+                            ),
+                        ),
+                    ),
+                    SimpleNamespace(
+                        custom_id="p-1",
+                        result=SimpleNamespace(
+                            type="succeeded",
+                            message=SimpleNamespace(
+                                model="claude-haiku-5-5",
+                                stop_reason="max_tokens",
+                                content=[],
+                                usage=SimpleNamespace(input_tokens=800, output_tokens=8000),
+                            ),
+                        ),
+                    ),
+                ]
+            return super()._results(bid)
+
+    fake_claude = RetryAnthropicClient([
+        [
+            {"custom_id": "p-0", "model": "claude-opus-5-5",
+             "text": sample_analysis().model_dump_json(), "in_tok": 4000, "out_tok": 2000},
+            {"custom_id": "p-1", "model": "claude-opus-5-5",
+             "text": sample_analysis().model_dump_json(), "in_tok": 4000, "out_tok": 2000},
+        ],
+        [],  # index 1 obslouží RetryAnthropicClient._results
+        [
+            {"custom_id": "p-0", "model": "claude-haiku-5-5",
+             "text": sample_entities().model_dump_json(), "in_tok": 800, "out_tok": 300},
+        ],
+    ])
+
+    monkeypatch.setattr(davka, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(davka.modely, "create_clients", lambda **kw: (fake_gemini, fake_claude))
+
+    assert davka.main(["odeslat", "--jazyk", "de", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert fake_claude.created_batches[1][0]["params"]["max_tokens"] >= 16000
+
+    # Částečné selhání ve fázi 3: a.json se zapíše, b.jpg zůstane v _davka.json k opakování
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 1
+    assert (output / "a.json").exists()
+    assert not (output / "b.json").exists()
+    saved = json.loads((output / "_davka.json").read_text(encoding="utf-8"))
+    assert saved["phase"] == "entities_retry"
+    assert saved["active_images"] == ["b.jpg"]
+
+    assert davka.main(["stav", "--vystup", str(output)]) == 0
+    assert "entities_retry" in capsys.readouterr().out
+
+    # Opakování odešle už jen b.jpg a po stažení uklidí _davka.json
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert len(fake_claude.created_batches[2]) == 1
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert (output / "b.json").exists()
+    assert not (output / "_davka.json").exists()

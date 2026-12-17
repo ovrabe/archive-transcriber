@@ -274,7 +274,7 @@ def extract_entities(client: anthropic.Anthropic, analysis: struktura.PageAnalys
     """Z opraveného přepisu vytáhne osoby, místa, data, částky… Bez fotky, takže levně a dá se zopakovat."""
     response = client.messages.parse(
         model=model or entity_model(),
-        max_tokens=8000,
+        max_tokens=16000,
         output_format=struktura.TextEntities,
         system=load_prompt("udaje.md"),
         messages=[{"role": "user", "content": f"<prepis>\n{analysis.corrected_transcription}\n</prepis>\n\n"

@@ -373,6 +373,11 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"error": "Náhled v GCS nebyl nalezen."}, send_body=send_body)
             return True
         data, content_type = result
+        if send_body:
+            try:
+                gcs_store._atomic_write_bytes(target, data)
+            except OSError:
+                pass
         self._send_bytes(200, data, content_type, send_body=send_body)
         return True
 

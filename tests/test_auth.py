@@ -526,6 +526,9 @@ def test_firebase_web_server_auth_flow_gcs_and_ask_limit(tmp_path, monkeypatch):
 
         st, _, _ = request("/api/records")
         assert st == 401
+
+        # 10. Líně stažený náhled z GCS je uložený v lokální cache (inbox)
+        assert (inbox / "vzdalena.jpg").read_bytes() == b"\xff\xd8\xff\xe0GCSJPEG"
     finally:
         server.shutdown()
         server.server_close()

@@ -234,7 +234,7 @@ def _submit_anthropic_entities(claude_client, state: dict) -> list[str]:
             "custom_id": cid,
             "params": {
                 "model": model,
-                "max_tokens": 8000,
+                "max_tokens": 16000,
                 "system": system,
                 "output_config": {"format": {"type": "json_schema", "schema": schema}},
                 "messages": [{"role": "user", "content": (
@@ -311,6 +311,7 @@ def _make_usage(model: str, raw_usage: dict) -> dict:
 def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_results: dict | None = None) -> int:
     pages = []
     failures = state.get("failures", 0)
+    failed_images: list[str] = []
     translit_only = bool(state.get("jen_prepis"))
     for image_name in state["active_images"]:
         if translit_only:
@@ -320,12 +321,14 @@ def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_res
             text, raw_usage, err = (entity_results or {}).get(image_name, ("", None, "chybí odpověď v dávce"))
             if err or not text:
                 failures += 1
+                failed_images.append(image_name)
                 print(f"✗ {image_name} (entity): {err or 'prázdná odpověď'}")
                 continue
             try:
                 entities = struktura.TextEntities.model_validate_json(text)
             except Exception as exc:
                 failures += 1
+                failed_images.append(image_name)
                 print(f"✗ {image_name} (entity): {type(exc).__name__}: {exc}")
                 continue
             e_u = _make_usage(state["phase_model"], raw_usage)
@@ -360,7 +363,17 @@ def _finalize_outputs(inbox_dir: Path, output_dir: Path, state: dict, entity_res
         print(f"✓ {image_name} → {output_dir.name}/{stem}.md"
               + (f" ({cost:.4f} USD, dávka)" if cost is not None else ""))
 
-    _state_path(output_dir).unlink(missing_ok=True)
+    if failed_images:
+        state["active_images"] = failed_images
+        state["phase"] = "entities_retry"
+        state["failures"] = 0
+        _save_state(output_dir, state)
+        print(
+            f"⚠ {len(failed_images)} stran selhalo ve fázi entit; stav uložen do {STATE_FILENAME}. "
+            "Oprav příčinu a spusť `python davka.py pokracovat`."
+        )
+    else:
+        _state_path(output_dir).unlink(missing_ok=True)
     if pages:
         rejstrik.write_index(output_dir)
         prohlizec.write_viewer(output_dir, inbox_dir)
@@ -453,6 +466,12 @@ def cmd_stav(args) -> int:
     if not state:
         print(f"V {args.vystup.name}/ není žádná aktivní dávka.")
         return 0
+    if state.get("phase") == "entities_retry":
+        print(
+            f"Fáze: {state['phase']} ({state['provider']}: {state['phase_model']}) · "
+            f"Stran k opakování: {len(state['active_images'])} · Stav: čeká na `pokracovat`"
+        )
+        return 0
     gemini_client, claude_client = modely.create_clients(
         need_gemini=state["provider"] == "gemini",
         need_claude=state["provider"] == "anthropic",
@@ -474,6 +493,17 @@ def cmd_pokracovat(args) -> int:
         need_gemini=not state.get("jen_claude"),
         need_claude=not state.get("jen_gemini"),
     )
+    if state.get("phase") == "entities_retry":
+        if state["jen_gemini"]:
+            job_ids = [_submit_gemini_entities(gemini_client, state)]
+        else:
+            job_ids = _submit_anthropic_entities(claude_client, state)
+        _save_state(args.vystup, state)
+        print(
+            f"✓ Znovu odeslána fáze 3/3 (entity) pro {len(state['active_images'])} stran: "
+            f"{', '.join(job_ids)}"
+        )
+        return 0
     status_label, jobs = _poll_status(state, gemini_client, claude_client)
     if provider == "gemini":
         if status_label in TERMINAL_FAILED_STATES:
