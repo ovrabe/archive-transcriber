@@ -133,6 +133,7 @@ pytest -m live    # skutečná API na umělých stránkách (jen na výslovné s
 | `prohlizec.py`, `sablony/` | statický HTML prohlížeč a `--web` server (Listiny, Síť, Časová osa, RAG, `DEMO=1`) |
 | `auth.py`, `gcs_store.py`, `nahledy.py`, `nasad_data.py` | Firebase Auth, GCS úložiště, 2000px webové náhledy a synchronizace do cloudu |
 | `export_docx.py`, `export_md.py`, `rejstrik.py` | export do Wordu (`.docx`), obnova `.md` a chronologický rejstřík `index.csv` |
+| `vyhodnot.py`, `porovnej.py` | měření přesnosti přepisů proti `ground_truth/` (CER, WER, řádky) a benchmark kombinací modelů |
 | `prompts/*.md` | systémové prompty pro přepis, kontrolu, entity/vztahy a RAG odpovědi |
 | `scripts/`, `demo/` | generátory infografik/SVG schémat a smyšlený demo korpus (`DEMO=1`) |
 | `examples/ukazka-vystupu.md` | smyšlený ukázkový výstup bez archivních fotografií |

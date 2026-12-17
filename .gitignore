@@ -12,6 +12,7 @@ inbox/*
 hotovo/*
 web_nahledy/
 ground_truth/*
+benchmark/
 !inbox/.gitkeep
 !hotovo/.gitkeep
 !ground_truth/.gitkeep

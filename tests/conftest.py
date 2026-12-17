@@ -19,11 +19,11 @@ def snapshot(folder: Path) -> dict:
 
 @pytest.fixture(autouse=True, scope="session")
 def real_folders_stay_untouched():
-    """Pojistka: žádný test nesmí změnit skutečné inbox/ a hotovo/ uživatele."""
-    before = {name: snapshot(PROJECT_DIR / name) for name in ("inbox", "hotovo")}
+    """Pojistka: žádný test nesmí změnit skutečné inbox/, hotovo/ a ground_truth/ uživatele."""
+    before = {name: snapshot(PROJECT_DIR / name) for name in ("inbox", "hotovo", "ground_truth")}
     yield
-    after = {name: snapshot(PROJECT_DIR / name) for name in ("inbox", "hotovo")}
-    assert before == after, "Testy změnily skutečné složky inbox/ nebo hotovo/!"
+    after = {name: snapshot(PROJECT_DIR / name) for name in ("inbox", "hotovo", "ground_truth")}
+    assert before == after, "Testy změnily skutečné složky inbox/, hotovo/ nebo ground_truth/!"
 
 
 @pytest.fixture(autouse=True)
