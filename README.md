@@ -2,7 +2,9 @@
 
 Automatický přepis, překlad a indexace fotografií archivních listin ze 17. století – španělština (*procesal*, humanistická kurzíva) a němčina (*kurent*). Dva modely kontrolují jeden druhého, výsledky se ukládají lokálně do JSONu i SQLite korpusu (`korpus.db`) a v prohlížeči máte rovnou interaktivní **síť vztahů**, **časovou osu** a **GraphRAG chat s citacemi**.
 
-> **English:** An archival transcription and research pipeline for 17th-century Spanish and German manuscripts. Gemini transcribes high-resolution photos, Claude verifies against the image, expands abbreviations, translates into Czech and extracts structured entities and relations. Everything is stored locally in JSON and a rebuildable SQLite database (`korpus.db`) with FTS5 full-text search, embeddings, an interactive relationship graph, timeline, Word export (`.docx`) and citation-grounded RAG Q&A (`--web`). No archival images are stored in this repository.
+> **Živé veřejné demo (smyšlený korpus bez archivních fotek):** https://archivni-listiny-demo-921742471096.europe-west3.run.app
+
+> **English:** An archival transcription and research pipeline for 17th-century Spanish and German manuscripts. Gemini transcribes high-resolution photos, Claude verifies against the image, expands abbreviations, translates into Czech and extracts structured entities and relations. Everything is stored locally in JSON and a rebuildable SQLite database (`korpus.db`) with FTS5 full-text search, embeddings, an interactive relationship graph, timeline, Word export (`.docx`) and citation-grounded RAG Q&A (`--web`). **Live public demo (synthetic SVG corpus, no archival photos):** https://archivni-listiny-demo-921742471096.europe-west3.run.app
 
 > **Upozornění:** jazykové modely umí „domyslet“ text, který na listině není. Výstup je pracovní pomůcka, ne edice – jména, data a částky vždy ověřte proti originálu.
 
@@ -40,7 +42,7 @@ Ukázku výstupního formátu nad čistě smyšlenou listinou (bez jakýchkoli a
 
 ### Veřejné demo (`DEMO=1`) a cloudové nasazení
 
-- **Lokální i veřejné portfolio demo (`DEMO=1`):** repozitář obsahuje čistě smyšlený 7listinný korpus ze 17. století (španělština, němčina, čeština) s vektorovými SVG náhledy místo fotografií v [`demo/`](demo/) (generuje [`scripts/build_demo.py`](scripts/build_demo.py)). Spustíte ho bez API klíčů a bez přihlášení příkazem `DEMO=1 python prohlizec.py --web` (úpravy aliasů drží jen v paměti relace a v *Zeptej se archivu* nabízí předpočítané dotazy s rate-limitem).
+- **Lokální i veřejné portfolio demo (`DEMO=1`):** živá ukázka běží na https://archivni-listiny-demo-921742471096.europe-west3.run.app (Google Cloud Run). Repozitář obsahuje čistě smyšlený 7listinný korpus ze 17. století (španělština, němčina, čeština) s vektorovými SVG náhledy místo fotografií v [`demo/`](demo/) (generuje [`scripts/build_demo.py`](scripts/build_demo.py)). Lokálně ho spustíte bez API klíčů a bez přihlášení příkazem `DEMO=1 python prohlizec.py --web` (úpravy aliasů drží jen v paměti relace a v *Zeptej se archivu* nabízí předpočítané dotazy s rate-limitem).
 - **Soukromý cloud (Google Cloud Run + Firebase Auth):** kompletní postup nasazení soukromého archivu na Cloud Run s Google Sign-In (`auth.py`), whitelistovanými e-maily (`ALLOWED_EMAILS`), podepsanou `HttpOnly` cookie, inkrementálními 2000px náhledy (`nahledy.py`) a synchronizací do GCS (`nasad_data.py`, `gcs_store.py`) najdete v [docs/NASAZENI.md](docs/NASAZENI.md). Public demo na Cloud Run lze nasadit ze stejného `Dockerfile` s proměnnou prostředí `DEMO=1`.
 
 ## Architektura
@@ -117,7 +119,7 @@ python davka.py pokracovat
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-pytest            # 126 offline testů, zdarma, bez API
+pytest            # offline testy, zdarma, bez API
 pytest -m live    # skutečná API na umělých stránkách (jen na výslovné spuštění)
 ```
 

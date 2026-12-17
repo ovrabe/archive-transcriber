@@ -1,0 +1,32 @@
+# Soukromé fotografie, přepisy a klíče nesmí nikdy odejít do Cloud Buildu
+/inbox/
+/hotovo/
+/web_nahledy/
+/ground_truth/
+.env
+.env.*
+!.env.example
+
+# Správa verzí, lokální prostředí a soubory mimo runtime
+.git/
+.gitignore
+.agents/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.DS_Store
+
+# Testy a dokumentace (demo/, prompts/ a sablony/ se nahrávají)
+tests/
+docs/
+assets/
+examples/
+scripts/
+README.md
+CLAUDE.md
+GEMINI.md
+requirements-dev.txt
+pytest.ini

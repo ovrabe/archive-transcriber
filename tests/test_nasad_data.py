@@ -326,7 +326,7 @@ def test_docker_files_protect_private_data_and_keep_prompts():
     assert "PORT" in dockerfile
 
     lines = {line.strip() for line in dockerignore.splitlines() if line.strip() and not line.strip().startswith("#")}
-    for required in ("inbox/", "hotovo/", "web_nahledy/", "ground_truth/", ".env", ".git/", ".venv/"):
+    for required in ("/inbox/", "/hotovo/", "/web_nahledy/", "/ground_truth/", ".env", ".git/", ".venv/"):
         assert required in lines
     assert "*.md" not in lines, ".dockerignore nesmí vyloučit prompts/*.md"
     assert "prompts/" not in lines

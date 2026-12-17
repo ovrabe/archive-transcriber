@@ -1,12 +1,12 @@
 # Soukromé fotografie, přepisy a klíče nesmí nikdy vstoupit do Docker image
-inbox/
-inbox/*
-hotovo/
-hotovo/*
-web_nahledy/
-web_nahledy/*
-ground_truth/
-ground_truth/*
+/inbox/
+/inbox/*
+/hotovo/
+/hotovo/*
+/web_nahledy/
+/web_nahledy/*
+/ground_truth/
+/ground_truth/*
 .env
 .env.*
 

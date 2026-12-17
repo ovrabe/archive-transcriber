@@ -128,3 +128,18 @@ def test_demo_web_server_in_memory_aliases_rag_and_rate_limit(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dockerignore_anchors_private_folders_and_keeps_demo():
+    for filename in (".dockerignore", ".gcloudignore"):
+        lines = [
+            line.strip()
+            for line in (ROOT / filename).read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        for private in ("/inbox/", "/hotovo/", "/web_nahledy/", "/ground_truth/"):
+            assert private in lines
+        assert "inbox/" not in lines
+        assert "hotovo/" not in lines
+        assert "demo/" not in lines
+        assert "demo/*" not in lines
