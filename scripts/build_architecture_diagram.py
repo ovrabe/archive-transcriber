@@ -83,6 +83,10 @@ ICONS = {
         '<rect x="3.5" y="8.5" width="13" height="10" rx="2"/>'
         '<path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5M10 12.5v2"/>'
     ),
+    "cloud": (
+        '<path d="M5.5 15.5h9.5a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 6.2 7.2'
+        ' 3.5 3.5 0 0 0 5.5 15.5z"/>'
+    ),
 }
 
 
@@ -235,12 +239,31 @@ def render_diagram(t: dict) -> str:
         _arrow(t, path="M808 214L844 214V386H898", tip=(906, 386), direction="right", badge=(844, 300), step=3, label=["kontrola,", "entity"], label_at=(858, 297), anchor="start"),
         _arrow(t, path="M593 280V316", tip=(593, 324), direction="down", badge=(593, 300), step=4, label=["zápis a index"], label_at=(610, 304), anchor="start"),
         _arrow(t, path="M378 450H294", tip=(286, 450), direction="left", badge=(322, 450), step=5, label=["JSON API,", "export"], label_at=(322, 416)),
+
+        # Spodní řada: Cloud Run (soukromý archiv) a veřejné DEMO=1
+        _card(
+            t, x=36, y=626, w=552, h=110, icon_name="cloud", title="Soukromý cloud (Cloud Run + Firebase Auth)",
+            lines=[
+                "nahledy.py (≤ 2000 px) + nasad_data.py → GCS bucket (5 GB Always Free)",
+                "AUTH_MODE=firebase + ALLOWED_EMAILS + podepsaná HttpOnly cookie (auth.py)",
+                "Dockerfile + docs/NASAZENI.md · 10–20 GB originálů zůstává mimo cloud",
+            ],
+            icon_color=t["api"],
+        ),
+        _card(
+            t, x=612, y=626, w=552, h=110, icon_name="browser", title="Veřejné portfolio demo (DEMO=1)",
+            lines=[
+                "scripts/build_demo.py → 7 smyšlených listin + vektorové SVG náhledy",
+                "Bez přihlášení, aliasy jen v paměti relace, předpočítaný RAG + rate-limit",
+                "Spuštění: DEMO=1 python prohlizec.py --web (nulový únik reálných fotek)",
+            ],
+        ),
     ]
 
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="632" viewBox="0 0 1200 632" '
-        f'font-family="{FONT}" role="img" aria-label="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, uložení do hotovo/ včetně SQLite korpus.db a zobrazení v prohlížeči nebo exportu do Wordu.">\n'
-        f'<rect width="1200" height="632" rx="16" fill="{t["page"]}"/>\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" '
+        f'font-family="{FONT}" role="img" aria-label="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, uložení do hotovo/ včetně SQLite korpus.db, zobrazení v prohlížeči, soukromý Cloud Run s Firebase Auth a veřejné DEMO=1.">\n'
+        f'<rect width="1200" height="760" rx="16" fill="{t["page"]}"/>\n'
         + "\n".join(parts)
         + "\n</svg>\n"
     )

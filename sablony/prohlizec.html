@@ -129,6 +129,11 @@
   .google-btn:disabled { opacity: 0.6; cursor: wait; }
   .auth-err { margin-top: 14px; color: var(--danger); font-size: 13.5px; min-height: 20px; }
   .auth-bar { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .demo-banner { background: var(--warn-bg); border-bottom: 1px solid #e2c578; color: var(--warn); padding: 7px 20px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; text-align: center; }
+  .demo-banner strong { font-weight: 700; }
+  .demo-questions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+  .demo-questions-label { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
+  body.has-demo main#view-docs, body.has-demo section#view-graph { height: calc(100vh - 95px); }
 
   @media (max-width: 1000px) {
     header { gap: 8px; padding: 10px 14px; }
@@ -160,6 +165,11 @@
     <div id="auth-error" class="auth-err" role="alert"></div>
   </div>
 </section>
+
+<div id="demo-banner" class="demo-banner hidden" role="status">
+  <strong>Veřejné demo se smyšlenými daty</strong>
+  <span>· Ukázkový korpus ze 17. století s vektorovými SVG náhledy (bez reálných archiválií a bez ukládání změn na disk).</span>
+</div>
 
 <header id="app-header">
   <h1>Archivní listiny</h1>
@@ -272,6 +282,7 @@
       <label class="chk">Do <input type="number" id="a-year-to" placeholder="rok"></label>
       <span class="stats" id="a-status" style="margin-left:auto;color:var(--muted);font-size:13px;"></span>
     </div>
+    <div id="demo-questions" class="demo-questions hidden"></div>
   </form>
   <div id="ask-results"></div>
 </section>
@@ -1048,7 +1059,10 @@ async function loadGraph() {
 function renderMergeBox(panel) {
   if (!mergeNodes.length && !mergeStatus) return;
   const card = el("div", "panel-card merge");
-  card.append(el("h4", "", "Sloučit duplicitní uzly (aliasy.json)"));
+  card.append(el("h4", "", AUTH_CONFIG.demo ? "Sloučit duplicitní uzly (jen v paměti relace)" : "Sloučit duplicitní uzly (aliasy.json)"));
+  if (AUTH_CONFIG.demo) {
+    card.append(el("div", "none", "Demo režim: úpravy aliasů se neukládají na disk."));
+  }
   if (!mergeNodes.length) {
     if (mergeStatus) card.append(el("div", mergeStatus.ok ? "msg-ok" : "msg-err", mergeStatus.text));
     panel.append(card);
@@ -1550,6 +1564,29 @@ function initAskView() {
   fillSelect("a-lang", "Jazyk: vše", records.map((r) => r.analysis.language));
   if (!IS_WEB) {
     $("a-status").textContent = "Dotazování na AI vyžaduje lokální server: python prohlizec.py --web";
+  } else if (AUTH_CONFIG.demo) {
+    const limitNote = AUTH_CONFIG.ask_limit > 0 ? ` · limit ${AUTH_CONFIG.ask_limit}/den` : "";
+    $("a-status").textContent = `Veřejné demo: předpočítané odpovědi + FTS5${limitNote}`;
+  }
+  const demoBox = $("demo-questions");
+  if (demoBox) {
+    demoBox.replaceChildren();
+    const qs = Array.isArray(AUTH_CONFIG.demo_questions) ? AUTH_CONFIG.demo_questions : [];
+    if (AUTH_CONFIG.demo && qs.length) {
+      demoBox.classList.remove("hidden");
+      demoBox.append(el("span", "demo-questions-label", "Ukázkové dotazy:"));
+      qs.forEach((qText) => {
+        const chip = el("button", "pill", qText);
+        chip.type = "button";
+        chip.onclick = () => {
+          $("a-question").value = qText;
+          $("ask-form").requestSubmit();
+        };
+        demoBox.append(chip);
+      });
+    } else {
+      demoBox.classList.add("hidden");
+    }
   }
   $("ask-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -1580,7 +1617,10 @@ function initAskView() {
       const limitInfo = data.daily_limit && data.daily_limit.limit > 0
         ? ` · zbývá ${data.daily_limit.remaining}/${data.daily_limit.limit} dotazů dnes`
         : "";
-      $("a-status").textContent = `Nalezeno ${data.passages?.length || 0} pasáží` + (data.used_embeddings ? " (vektory + FTS5 + graf)" : " (FTS5 + graf)") + limitInfo;
+      const modeInfo = data.demo_precomputed
+        ? (data.used_embeddings ? " (předpočítaný GraphRAG)" : " (FTS5 demo)")
+        : (data.used_embeddings ? " (vektory + FTS5 + graf)" : " (FTS5 + graf)");
+      $("a-status").textContent = `Nalezeno ${data.passages?.length || 0} pasáží` + modeInfo + limitInfo;
       renderAskResults();
     } catch (err) {
       $("a-status").textContent = `Chyba: ${err.message}`;
@@ -1711,6 +1751,10 @@ $("btn-google-login").onclick = startGoogleLogin;
 $("btn-logout").onclick = handleLogout;
 
 (async function bootstrap() {
+  if (AUTH_CONFIG.demo) {
+    $("demo-banner").classList.remove("hidden");
+    document.body.classList.add("has-demo");
+  }
   if (IS_WEB && AUTH_CONFIG.mode === "firebase") {
     if (AUTH_CONFIG.authenticated) {
       hideAuthScreen(AUTH_CONFIG.email);

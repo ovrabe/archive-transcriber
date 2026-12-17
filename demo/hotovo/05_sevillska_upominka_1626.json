@@ -1,0 +1,144 @@
+{
+  "image": "05_sevillska_upominka_1626.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "es",
+  "context": "Sevilla, 1626, smyšlená upomínka dluhu",
+  "gemini_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales [?]\nde la cuenta del año 1622 que ha de remitirse via Praga\nantes de la feria de primavera.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales\nde la cuenta del año 1622 que ha de remitirse vía Praga\nantes de la feria de primavera.",
+    "expanded_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales\nde la cuenta del año 1622 que ha de remitirse vía Praga\nantes de la feria de primavera.",
+    "translation_cs": "V Seville dne třetího listopadu 1626.\nJá, Doña Clara de Mendoza, píši Donu Mateovi de Rojas\na panu Heinrichu von Steinovi ohledně zbytku 450 reálů\nz účtu roku 1622, jenž má být zaslán přes Prahu\npřed jarním trhem.",
+    "disputed_readings": [],
+    "summary_cs": "Doña Clara de Mendoza upomíná ze Sevilly dne 3. 11. 1626 Matea de Rojas a Heinricha von Steina o doplatek 450 reálů z úvěru roku 1622 s převodem přes Prahu.",
+    "language": "španělština",
+    "script": "humanistická kurzíva",
+    "document_type": "upomínka",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-ES-05",
+      "call_number": "Karton II",
+      "folio": "fol. 19v"
+    },
+    "physical_features": {
+      "document_form": "opis",
+      "autograph_signature": "ne",
+      "hands_count": 1,
+      "other_features": "lehký stín u pravého okraje ukázky"
+    },
+    "photo_quality": {
+      "readability": "částečná",
+      "issues": [
+        "stín"
+      ],
+      "note": "Ukázka pro filtr kvality snímku."
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "tres de noviembre de 1626",
+      "normalized": "1626-11-03",
+      "meaning": "datum odeslání upomínky",
+      "quote": "En Sevilla a tres de noviembre de 1626.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Sevilla",
+      "name_modern": "Sevilla",
+      "role": "místo vydání",
+      "quote": "En Sevilla",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Doña Clara de Mendoza",
+        "name_normalized": "Clara de Mendoza",
+        "role": "pisatel",
+        "title_or_function": "věřitelka",
+        "quote": "Yo Doña Clara de Mendoza escribo",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Don Mateo de Rojas",
+        "name_normalized": "Mateo de Rojas",
+        "role": "adresát",
+        "title_or_function": "kupec",
+        "quote": "escribo a Don Mateo de Rojas",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Heinrich von Stein",
+        "name_normalized": "Heinrich von Stein",
+        "role": "adresát",
+        "title_or_function": "císařský komisař",
+        "quote": "y al señor Heinrich von Stein",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Sevilla",
+        "name_modern": "Sevilla",
+        "role": "místo vydání",
+        "quote": "En Sevilla",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Praga",
+        "name_modern": "Praha",
+        "role": "zmíněné",
+        "quote": "remitirse vía Praga",
+        "uncertain": false
+      }
+    ],
+    "organizations": [],
+    "dates_mentioned": [
+      {
+        "as_written": "del año 1622",
+        "normalized": "1622",
+        "meaning": "rok původního úvěru",
+        "quote": "de la cuenta del año 1622",
+        "uncertain": false
+      }
+    ],
+    "amounts": [
+      {
+        "as_written": "450 reales",
+        "value": 450.0,
+        "currency": "reálů",
+        "meaning": "nesplacený zbytek dluhu z roku 1622",
+        "quote": "sobre el resto de 450 reales",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "upomínka",
+      "dluh",
+      "dálkový obchod"
+    ],
+    "relations": [
+      {
+        "subject": "Clara de Mendoza",
+        "subject_type": "person",
+        "predicate": "upomíná 450 reálů po",
+        "object": "Mateo de Rojas",
+        "object_type": "person",
+        "quote": "escribo a Don Mateo de Rojas y al señor Heinrich von Stein sobre el resto de 450 reales",
+        "uncertain": false
+      },
+      {
+        "subject": "Clara de Mendoza",
+        "subject_type": "person",
+        "predicate": "píše ze",
+        "object": "Sevilla",
+        "object_type": "place",
+        "quote": "En Sevilla a tres de noviembre de 1626. Yo Doña Clara de Mendoza escribo",
+        "uncertain": false
+      }
+    ]
+  }
+}

@@ -12,7 +12,9 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import webbrowser
 from contextlib import nullcontext
@@ -35,6 +37,112 @@ PROJECT_DIR = Path(__file__).parent
 TEMPLATE_PATH = PROJECT_DIR / "sablony" / "prohlizec.html"
 GRAPH_LIB_PATH = PROJECT_DIR / "sablony" / "graph_lib.js"
 MAX_API_BODY_BYTES = 65536
+DEFAULT_DEMO_ASK_DAILY_LIMIT = 20
+
+
+def is_demo_mode(demo: bool | None = None) -> bool:
+    """Vrátí True, pokud běží veřejná portfolio verze (DEMO=1)."""
+    if demo is not None:
+        return bool(demo)
+    val = os.environ.get("DEMO", "").strip().lower()
+    return val in ("1", "true", "yes", "on")
+
+
+def _load_demo_rag(output_dir: Path) -> list[dict]:
+    """Načte předpočítané RAG odpovědi z demo_rag.json (pokud existuje)."""
+    path = output_dir / "demo_rag.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _match_demo_rag(entries: list[dict], question: str) -> dict | None:
+    """Najde předpočítanou odpověď podle přesné shody nebo klíčových slov."""
+    if not entries:
+        return None
+    q_fold = korpus.fold_text(question)
+    for entry in entries:
+        if korpus.fold_text(entry.get("question", "")) == q_fold:
+            return dict(entry)
+    best_entry = None
+    best_score = 0
+    for entry in entries:
+        keywords = [korpus.fold_text(k) for k in (entry.get("keywords") or []) if k]
+        hits = sum(1 for kw in keywords if kw in q_fold)
+        if hits >= 2 and hits > best_score:
+            best_score = hits
+            best_entry = entry
+    return dict(best_entry) if best_entry is not None else None
+
+
+def _demo_fts_fallback(
+    db_path: Path,
+    question: str,
+    *,
+    lang: str = "",
+    year_from: int | None = None,
+    year_to: int | None = None,
+    limit: int = 8,
+) -> dict:
+    """Bezplatná lokální FTS5 odpověď pro vlastní dotazy v DEMO=1 bez volání placených API."""
+    clean_q = korpus.clean_text(question)
+    search_res = korpus.search_corpus(
+        db_path,
+        query=clean_q,
+        lang=lang,
+        year_from=year_from,
+        year_to=year_to,
+        limit=limit,
+    )
+    results = search_res.get("results") or []
+    if not results:
+        return {
+            "question": clean_q,
+            "answer": (
+                "V ukázkovém korpusu se pro tento dotaz nenašla přímá shoda. "
+                "Vyzkoušejte prosím některý z předpočítaných ukázkových dotazů výše nebo klíčová slova "
+                "(např. Kocourkov, Sevilla, Vídeň, sůl, reálů, Bílková)."
+            ),
+            "citations": [],
+            "passages": [],
+            "model": "demo-fts5",
+            "used_embeddings": False,
+            "demo_precomputed": True,
+        }
+
+    passages = []
+    lines = ["Nalezené zmínky v ukázkovém demo korpusu (fulltext FTS5 bez volání externího LLM):"]
+    citations = []
+    for idx, item in enumerate(results[:4], start=1):
+        image = str(item.get("image") or "")
+        summary = str(item.get("summary_cs") or item.get("snippet") or "").strip()
+        lines.append(f"• [{image}:ř.1] {summary}")
+        citations.append({"image": image, "line_start": 1, "line_end": 1})
+        passages.append(
+            {
+                "chunk_id": idx,
+                "image": image,
+                "chunk_kind": "summary_cs",
+                "line_start": 1,
+                "line_end": 1,
+                "text": summary,
+                "score": 0.85,
+                "graph_links": [],
+            }
+        )
+    return {
+        "question": clean_q,
+        "answer": "\n".join(lines),
+        "citations": citations,
+        "passages": passages,
+        "model": "demo-fts5",
+        "used_embeddings": False,
+        "demo_precomputed": True,
+    }
 
 
 def _heic_preview(photo: Path, output_dir: Path) -> Path:
@@ -167,6 +275,10 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         gcs: gcs_store.GcsStore | None = None,
         remote_images: set[str] | None = None,
         remote_images_lock: threading.Lock | None = None,
+        demo_mode: bool = False,
+        demo_rag_entries: list[dict] | None = None,
+        demo_aliases: dict | None = None,
+        public_auth_config: dict | None = None,
         **kwargs,
     ):
         self.output_dir = output_dir
@@ -181,6 +293,10 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.gcs = gcs
         self.remote_images = remote_images
         self.remote_images_lock = remote_images_lock
+        self.demo_mode = demo_mode
+        self.demo_rag_entries = demo_rag_entries or []
+        self.demo_aliases = demo_aliases
+        self.public_auth_config = public_auth_config
         self._has_cache_control = False
         super().__init__(*args, **kwargs)
 
@@ -336,8 +452,16 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/auth/config":
             session = self._current_session()
-            self._send_json(200, self.auth_config.public_config(session), send_body=send_body)
+            cfg_payload = self.public_auth_config if self.demo_mode and self.public_auth_config is not None else self.auth_config.public_config(session)
+            self._send_json(200, cfg_payload, send_body=send_body)
             return
+
+        if self.demo_mode and self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
+            if self.output_dir is not None and self.inbox_dir is not None:
+                recs = load_records(self.output_dir, self.inbox_dir)
+                html = render_page(recs, auth_config=self.public_auth_config)
+                self._send_html(200, html, send_body=send_body)
+                return
 
         if self._is_firebase_auth():
             if parsed.path == "/" and self.viewer_rel:
@@ -426,8 +550,13 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 )
                 self._send_json(200, payload)
             elif parsed.path == "/api/aliases":
-                aliases = korpus.load_aliases(self.output_dir)
-                self._send_json(200, {t: aliases[t] for t in korpus.ENTITY_TYPES})
+                if self.demo_mode and self.demo_aliases is not None:
+                    with (self.db_lock if self.db_lock is not None else nullcontext()):
+                        payload = {t: dict(self.demo_aliases.get(t) or {}) for t in korpus.ENTITY_TYPES}
+                    self._send_json(200, payload)
+                else:
+                    aliases = korpus.load_aliases(self.output_dir)
+                    self._send_json(200, {t: aliases[t] for t in korpus.ENTITY_TYPES})
             else:
                 self._send_json(404, {"error": "Neznámý endpoint."})
         except ValueError as exc:
@@ -566,23 +695,43 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 target = str(body.get("target") or "")
 
                 with lock_ctx:
-                    result = korpus.add_alias(
-                        self.output_dir,
-                        entity_type=entity_type,
-                        sources=[str(s) for s in sources],
-                        target=target,
-                        db_path=self.db_path,
-                    )
-                    if self.gcs is not None:
-                        try:
-                            self.gcs.upload_aliases(self.output_dir)
-                            result["gcs_synced"] = True
-                        except Exception as exc:
-                            self._send_json(
-                                503,
-                                {"error": f"Alias byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
-                            )
-                            return
+                    if self.demo_mode and self.demo_aliases is not None:
+                        updated, target_clean, cleaned_sources = korpus.merge_aliases(
+                            self.demo_aliases,
+                            entity_type,
+                            [str(s) for s in sources],
+                            target,
+                        )
+                        self.demo_aliases.clear()
+                        self.demo_aliases.update(updated)
+                        stats = korpus.build_corpus(self.output_dir, db_path=self.db_path, aliases=self.demo_aliases)
+                        result = {
+                            "ok": True,
+                            "entity_type": entity_type,
+                            "target": target_clean,
+                            "added": cleaned_sources,
+                            "aliases": {t: dict(self.demo_aliases.get(t) or {}) for t in korpus.ENTITY_TYPES},
+                            "stats": stats,
+                            "demo": True,
+                        }
+                    else:
+                        result = korpus.add_alias(
+                            self.output_dir,
+                            entity_type=entity_type,
+                            sources=[str(s) for s in sources],
+                            target=target,
+                            db_path=self.db_path,
+                        )
+                        if self.gcs is not None:
+                            try:
+                                self.gcs.upload_aliases(self.output_dir)
+                                result["gcs_synced"] = True
+                            except Exception as exc:
+                                self._send_json(
+                                    503,
+                                    {"error": f"Alias byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
+                                )
+                                return
                 self._send_json(200, result)
             except (ValueError, TypeError) as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -620,15 +769,30 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 acquired_day = quota["date"]
 
             with lock_ctx:
-                result = rag.ask_archive(
-                    self.db_path,
-                    question,
-                    lang=lang,
-                    doc_type=doc_type,
-                    year_from=year_from,
-                    year_to=year_to,
-                    top_k=top_k,
-                )
+                if self.demo_mode:
+                    matched = _match_demo_rag(self.demo_rag_entries, question)
+                    if matched is not None:
+                        result = dict(matched)
+                        result["question"] = korpus.clean_text(question)
+                    else:
+                        result = _demo_fts_fallback(
+                            self.db_path,
+                            question,
+                            lang=lang,
+                            year_from=year_from,
+                            year_to=year_to,
+                            limit=top_k,
+                        )
+                else:
+                    result = rag.ask_archive(
+                        self.db_path,
+                        question,
+                        lang=lang,
+                        doc_type=doc_type,
+                        year_from=year_from,
+                        year_to=year_to,
+                        top_k=top_k,
+                    )
             if quota and quota.get("limit", 0) > 0:
                 result["daily_limit"] = quota
             self._send_json(200, result)
@@ -656,16 +820,24 @@ def create_web_server(
     token_verifier=None,
     ask_daily_limit: int | None = None,
     gcs: gcs_store.GcsStore | None = None,
+    demo_mode: bool | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     """Sestaví korpus.db, volitelně synchronizuje data z GCS a vytvoří HTTP server."""
     load_dotenv()
-    cfg = auth_config if auth_config is not None else auth.AuthConfig.from_env()
-    store = gcs if gcs is not None else gcs_store.create_gcs_store_from_env()
-    limit = (
-        int(ask_daily_limit)
-        if ask_daily_limit is not None
-        else auth.daily_limit_from_env(auth_mode=cfg.mode)
-    )
+    demo = is_demo_mode(demo_mode)
+    if demo:
+        cfg = auth.AuthConfig(mode=auth.AUTH_MODE_NONE)
+        store = None
+    else:
+        cfg = auth_config if auth_config is not None else auth.AuthConfig.from_env()
+        store = gcs if gcs is not None else gcs_store.create_gcs_store_from_env()
+
+    if ask_daily_limit is not None:
+        limit = int(ask_daily_limit)
+    else:
+        limit = auth.daily_limit_from_env(auth_mode=cfg.mode)
+        if demo and not os.environ.get("ASK_DAILY_LIMIT", "").strip():
+            limit = DEFAULT_DEMO_ASK_DAILY_LIMIT
     ask_limiter = auth.DailyAskLimiter(limit)
 
     out_resolved = output_dir.resolve()
@@ -681,15 +853,37 @@ def create_web_server(
         else:
             remote_images = store.list_preview_names()
 
-    db_path = out_resolved / korpus.DB_FILENAME
-    korpus.build_corpus(out_resolved, db_path=db_path)
-    if store is not None and cfg.mode != auth.AUTH_MODE_FIREBASE:
-        recs = load_records(out_resolved, inbox_resolved, remote_images=remote_images)
-        rejstrik.atomic_write_text(
-            out_resolved / "prohlizec.html",
-            render_page(recs, auth_config=cfg.public_config()),
-            encoding="utf-8",
-        )
+    demo_rag_entries: list[dict] = []
+    demo_aliases: dict | None = None
+    demo_tmp: tempfile.TemporaryDirectory | None = None
+    public_auth_config: dict | None = None
+
+    if demo:
+        demo_rag_entries = _load_demo_rag(out_resolved)
+        demo_aliases = korpus.load_aliases(out_resolved)
+        demo_tmp = tempfile.TemporaryDirectory(prefix="archiv_demo_")
+        db_path = Path(demo_tmp.name) / korpus.DB_FILENAME
+        src_db = out_resolved / korpus.DB_FILENAME
+        if src_db.is_file():
+            shutil.copy2(src_db, db_path)
+        else:
+            korpus.build_corpus(out_resolved, db_path=db_path, aliases=demo_aliases)
+        public_auth_config = {
+            "mode": auth.AUTH_MODE_NONE,
+            "demo": True,
+            "demo_questions": [str(e.get("question") or "") for e in demo_rag_entries if e.get("question")],
+            "ask_limit": limit,
+        }
+    else:
+        db_path = out_resolved / korpus.DB_FILENAME
+        korpus.build_corpus(out_resolved, db_path=db_path)
+        if store is not None and cfg.mode != auth.AUTH_MODE_FIREBASE:
+            recs = load_records(out_resolved, inbox_resolved, remote_images=remote_images)
+            rejstrik.atomic_write_text(
+                out_resolved / "prohlizec.html",
+                render_page(recs, auth_config=cfg.public_config()),
+                encoding="utf-8",
+            )
 
     root, page_rel = _web_root_and_rel(output_dir, inbox_dir)
     db_lock = threading.Lock()
@@ -709,8 +903,22 @@ def create_web_server(
         gcs=store,
         remote_images=remote_images,
         remote_images_lock=remote_images_lock,
+        demo_mode=demo,
+        demo_rag_entries=demo_rag_entries,
+        demo_aliases=demo_aliases,
+        public_auth_config=public_auth_config,
     )
     server = ThreadingHTTPServer((host, port), handler)
+    if demo_tmp is not None:
+        orig_close = server.server_close
+
+        def _close_with_demo_cleanup():
+            try:
+                orig_close()
+            finally:
+                demo_tmp.cleanup()
+
+        server.server_close = _close_with_demo_cleanup
     actual_port = server.server_address[1]
     display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{display_host}:{actual_port}/{page_rel}"
@@ -743,17 +951,23 @@ def serve_viewer(
 
 def main(argv: list = None) -> int:
     load_dotenv()
+    demo = is_demo_mode()
     parser = argparse.ArgumentParser(description="Vygeneruje prohlížeč výsledků hotovo/prohlizec.html.")
-    parser.add_argument("--inbox", type=Path, default=PROJECT_DIR / "inbox", help="složka s fotkami")
-    parser.add_argument("--vystup", type=Path, default=PROJECT_DIR / "hotovo", help="složka s výsledky .json")
+    parser.add_argument("--inbox", type=Path, default=None, help="složka s fotkami")
+    parser.add_argument("--vystup", type=Path, default=None, help="složka s výsledky .json")
     parser.add_argument("--web", action="store_true", help="spustí lokální webový server a otevře prohlížeč")
     parser.add_argument("--host", default="127.0.0.1", help="adresa pro --web (výchozí 127.0.0.1, pro síť 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="port pro --web (výchozí 8765, 0 = automatický)")
     parser.add_argument("--neotvirej", action="store_true", help="u --web jen vypíše URL a neotevře okno prohlížeče")
     args = parser.parse_args(argv)
 
+    if args.inbox is None:
+        args.inbox = (PROJECT_DIR / "demo" / "inbox") if demo else (PROJECT_DIR / "inbox")
+    if args.vystup is None:
+        args.vystup = (PROJECT_DIR / "demo" / "hotovo") if demo else (PROJECT_DIR / "hotovo")
+
     auth_cfg = auth.AuthConfig()
-    if args.web:
+    if args.web and not demo:
         try:
             auth_cfg = auth.AuthConfig.from_env()
             auth.daily_limit_from_env(auth_mode=auth_cfg.mode)
@@ -767,7 +981,7 @@ def main(argv: list = None) -> int:
     if not args.vystup.is_dir():
         print(f"Složka {args.vystup} neexistuje – nejdřív spusť prepis.py.")
         return 1
-    if args.web and auth_cfg.mode == auth.AUTH_MODE_FIREBASE:
+    if args.web and (demo or auth_cfg.mode == auth.AUTH_MODE_FIREBASE):
         serve_viewer(args.vystup, args.inbox, port=args.port, open_browser=not args.neotvirej, host=args.host)
         return 0
 

@@ -1,0 +1,145 @@
+{
+  "image": "06_kocourkov_vyrovnani_1627.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "cs",
+  "context": "Kocourkov, 1627, smyšlené vyrovnání dluhu",
+  "gemini_transcription": "W Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "W Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.",
+    "expanded_transcription": "V Kocourkově dne 19. dubna 1627.\nJan Novotný, purkmistr, a Jakub Král, písař, stvrzují\npřed radou Obce Kocourkov, že dluh 250 zlatých rýnských Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.",
+    "translation_cs": "V Kocourkově dne 19. dubna 1627.\nPurkmistr Jan Novotný a písař Jakub Král potvrzují\npřed radou obce Kocourkov, že dluh 250 zlatých rýnských Solnímu úřadu\nbyl řádně uhrazen prostřednictvím půjčky od paní Kateřiny Bílkové z Prahy.",
+    "disputed_readings": [],
+    "summary_cs": "Jan Novotný a Jakub Král v Kocourkově 19. 4. 1627 stvrzují splacení dluhu 250 zl. r. Solnímu úřadu s pomocí půjčky od Kateřiny Bílkové z Prahy.",
+    "language": "čeština",
+    "script": "novogotická kurzíva",
+    "document_type": "smírčí zápis",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-CS-06",
+      "call_number": "Karton II",
+      "folio": "fol. 25r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "zápis v městské knize"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "dne 19. dubna 1627",
+      "normalized": "1627-04-19",
+      "meaning": "datum smírčího zápisu",
+      "quote": "W Kocourkowie dne 19. dubna 1627.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Kocourkow",
+      "name_modern": "Kocourkov",
+      "role": "místo vydání",
+      "quote": "W Kocourkowie",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Jan Novotný",
+        "name_normalized": "Jan Novotný",
+        "role": "pisatel",
+        "title_or_function": "purkmistr",
+        "quote": "Jan Novotný purkmistr",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Jakub Král",
+        "name_normalized": "Jakub Král",
+        "role": "svědek",
+        "title_or_function": "písař",
+        "quote": "a Jakub Král písař",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Kateřiny Bílkové",
+        "name_normalized": "Kateřina Bílková",
+        "role": "zmíněný",
+        "title_or_function": "věřitelka z Prahy",
+        "quote": "od paní Kateřiny Bílkové z Prahy",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Kocourkow",
+        "name_modern": "Kocourkov",
+        "role": "místo vydání",
+        "quote": "W Kocourkowie",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Prahy",
+        "name_modern": "Praha",
+        "role": "zmíněné",
+        "quote": "z Prahy",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Obec Kocourkov",
+        "name_normalized": "Obec Kocourkov",
+        "quote": "před radou Obce Kocourkov"
+      },
+      {
+        "name_as_written": "Solnímu úřadu",
+        "name_normalized": "Solní úřad",
+        "quote": "Solnímu úřadu"
+      }
+    ],
+    "dates_mentioned": [],
+    "amounts": [
+      {
+        "as_written": "250 zl. r.",
+        "value": 250.0,
+        "currency": "zl. r.",
+        "meaning": "splacený dluh za sůl",
+        "quote": "dluh 250 zl. r. Solnímu úřadu",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "splacení dluhu",
+      "sůl",
+      "půjčka"
+    ],
+    "relations": [
+      {
+        "subject": "Obec Kocourkov",
+        "subject_type": "organization",
+        "predicate": "splácí dluh 250 zl. r.",
+        "object": "Solní úřad",
+        "object_type": "organization",
+        "quote": "dluh 250 zl. r. Solnímu úřadu byl řádně splacen",
+        "uncertain": false
+      },
+      {
+        "subject": "Kateřina Bílková",
+        "subject_type": "person",
+        "predicate": "půjčuje prostředky obci",
+        "object": "Obec Kocourkov",
+        "object_type": "organization",
+        "quote": "pomocí půjčky od paní Kateřiny Bílkové z Prahy",
+        "uncertain": false
+      }
+    ]
+  }
+}

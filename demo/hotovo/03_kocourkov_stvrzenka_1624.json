@@ -1,0 +1,147 @@
+{
+  "image": "03_kocourkov_stvrzenka_1624.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "cs",
+  "context": "Kocourkov, 1624, smyšlená stvrzenka na sůl",
+  "gemini_transcription": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.\nJa Jan Nowotny Purkmistr prziegal gsem od Solniho vradu\ndwadceti beček soli za summu 250 fl. r[enskych] [?].\nKterežto penize obec Kocourkowska powinn[a] gest zaplatiti\ndo swateho Waclawa tohož leta. Swiedek Jakub Kral pisarz.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.\nJa Jan Nowotny Purkmistr prziegal gsem od Solniho vradu\ndwadceti beček soli za summu 250 fl. r[enskych].\nKterežto penize obec Kocourkowska powinn[a] gest zaplatiti\ndo swateho Waclawa tohož leta. Swiedek Jakub Kral pisarz.",
+    "expanded_transcription": "Léta Páně 1624 dne 12. března v Kocourkově.\nJá Jan Novotný, purkmistr, přejal jsem od Solního úřadu\ndvaceti beček soli za sumu 250 zlatých rýnských.\nKteréžto peníze obec kocourkovská povinna jest zaplatiti\ndo svatého Václava téhož léta. Svědek Jakub Král, písař.",
+    "translation_cs": "Léta Páně 1624 dne 12. března v Kocourkově.\nJá, Jan Novotný, purkmistr, převzal jsem od Solního úřadu\ndvacet beček soli v hodnotě 250 zlatých rýnských.\nTyto peníze je obec Kocourkov povinna zaplatit\ndo svatého Václava téhož roku. Svědek Jakub Král, městský písař.",
+    "disputed_readings": [],
+    "summary_cs": "Purkmistr Jan Nowotny potvrzuje v Kocourkově 12. 3. 1624 převzetí 20 beček soli od Solního úřadu za 250 zlatých rýnských, splatných obcí do sv. Václava 1624.",
+    "language": "čeština",
+    "script": "humanistická kurzíva",
+    "document_type": "stvrzenka",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-CS-03",
+      "call_number": "Karton I",
+      "folio": "fol. 7r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "městská pečeť Kocourkova"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "Leta Panie 1624 dnie 12. brzezna",
+      "normalized": "1624-03-12",
+      "meaning": "datum vystavení stvrzenky",
+      "quote": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Kocourkow",
+      "name_modern": "Kocourkov",
+      "role": "místo vydání",
+      "quote": "w Kocourkowie",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Jan Nowotny",
+        "name_normalized": "Jan Nowotny",
+        "role": "pisatel",
+        "title_or_function": "purkmistr",
+        "quote": "Ja Jan Nowotny Purkmistr",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Jakub Kral",
+        "name_normalized": "Jakub Kral",
+        "role": "svědek",
+        "title_or_function": "městský písař",
+        "quote": "Swiedek Jakub Kral pisarz.",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Kocourkow",
+        "name_modern": "Kocourkov",
+        "role": "místo vydání",
+        "quote": "w Kocourkowie",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Solni vrad",
+        "name_normalized": "Solní úřad",
+        "quote": "od Solniho vradu"
+      },
+      {
+        "name_as_written": "obec Kocourkowska",
+        "name_normalized": "Obec Kocourkov",
+        "quote": "obec Kocourkowska powinn[a] gest zaplatiti"
+      }
+    ],
+    "dates_mentioned": [
+      {
+        "as_written": "do swateho Waclawa tohož leta",
+        "normalized": "1624-09-28",
+        "meaning": "termín splatnosti dluhu za sůl",
+        "quote": "do swateho Waclawa tohož leta.",
+        "uncertain": false
+      }
+    ],
+    "amounts": [
+      {
+        "as_written": "250 fl. r.",
+        "value": 250.0,
+        "currency": "zl. r.",
+        "meaning": "dluh obce Kocourkov za 20 beček soli",
+        "quote": "za summu 250 fl. r[enskych].",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "sůl",
+      "obecní dluh",
+      "stvrzenka"
+    ],
+    "relations": [
+      {
+        "subject": "Obec Kocourkov",
+        "subject_type": "organization",
+        "predicate": "dluží 250 zl. r.",
+        "object": "Solní úřad",
+        "object_type": "organization",
+        "quote": "obec Kocourkowska powinn[a] gest zaplatiti",
+        "uncertain": false
+      },
+      {
+        "subject": "Jan Nowotny",
+        "subject_type": "person",
+        "predicate": "purkmistr v",
+        "object": "Kocourkov",
+        "object_type": "place",
+        "quote": "Ja Jan Nowotny Purkmistr",
+        "uncertain": false
+      },
+      {
+        "subject": "Jakub Kral",
+        "subject_type": "person",
+        "predicate": "písař v",
+        "object": "Kocourkov",
+        "object_type": "place",
+        "quote": "Swiedek Jakub Kral pisarz.",
+        "uncertain": false
+      }
+    ]
+  }
+}

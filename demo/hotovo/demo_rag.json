@@ -1,0 +1,230 @@
+[
+  {
+    "question": "Kdo a kolik dluží za sůl v Kocourkově?",
+    "keywords": [
+      "kocourkov",
+      "sul",
+      "soli",
+      "dluz",
+      "250",
+      "becek"
+    ],
+    "answer": "Podle stvrzenky z 12. 3. 1624 převzal purkmistr Jan Nowotny od Solního úřadu 20 beček soli v hodnotě 250 zlatých rýnských [03_kocourkov_stvrzenka_1624.svg:ř.2-3]. Dluh měla obec Kocourkov uhradit do svatého Václava 1624 [03_kocourkov_stvrzenka_1624.svg:ř.4-5]. Ze smírčího zápisu z 19. 4. 1627 pak vyplývá, že tento dluh 250 zl. r. Solnímu úřadu byl nakonec splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy [06_kocourkov_vyrovnani_1627.svg:ř.3-4].",
+    "citations": [
+      {
+        "image": "03_kocourkov_stvrzenka_1624.svg",
+        "line_start": 1,
+        "line_end": 5
+      },
+      {
+        "image": "06_kocourkov_vyrovnani_1627.svg",
+        "line_start": 1,
+        "line_end": 4
+      }
+    ],
+    "passages": [
+      {
+        "chunk_id": 9,
+        "image": "03_kocourkov_stvrzenka_1624.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 03_kocourkov_stvrzenka_1624.svg | Datum: 1624-03-12 | Místo: Kocourkov | Typ: stvrzenka | Jazyk: čeština]\nLeta Panie 1624 dnie 12. brzezna w Kocourkowie.\nJa Jan Nowotny Purkmistr prziegal gsem od Solniho vradu\ndwadceti beček soli za summu 250 fl. r[enskych].\nKterežto penize obec Kocourkowska powinn[a] gest zaplatiti\ndo swateho Waclawa tohož leta. Swiedek Jakub Kral pisarz.",
+        "score": 0.96,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 18,
+        "image": "06_kocourkov_vyrovnani_1627.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 4,
+        "text": "[Listina: 06_kocourkov_vyrovnani_1627.svg | Datum: 1627-04-19 | Místo: Kocourkov | Typ: smírčí zápis | Jazyk: čeština]\nW Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.",
+        "score": 0.93,
+        "graph_links": []
+      }
+    ],
+    "model": "demo-precomputed",
+    "used_embeddings": true,
+    "demo_precomputed": true
+  },
+  {
+    "question": "Jaké částky v reálech se zmiňují v sevillských listinách?",
+    "keywords": [
+      "real",
+      "sevilla",
+      "sevill",
+      "1200",
+      "450",
+      "mendoza",
+      "rojas"
+    ],
+    "answer": "V sevillském dlužním úpisu z 14. 5. 1622 potvrzuje kupec Don Mateo de Rojas přijetí 1 200 reálů od Kupecké komory v Seville na výpravu koření a stříbra do Vídně a Prahy [01_sevillsky_dluh_1622.svg:ř.2-4]. V pozdější upomínce z 3. 11. 1626 žádá ručitelka Doña Clara de Mendoza o úhradu nesplaceného zbytku 450 reálů z účtu roku 1622 [05_sevillska_upominka_1626.svg:ř.2-4]. Celý účet na 1 200 reálů byl vyrovnán závěrečnou kvitancí ve Vídni dne 30. 8. 1628 [07_videnske_kvitance_1628.svg:ř.3-5].",
+    "citations": [
+      {
+        "image": "01_sevillsky_dluh_1622.svg",
+        "line_start": 1,
+        "line_end": 6
+      },
+      {
+        "image": "05_sevillska_upominka_1626.svg",
+        "line_start": 1,
+        "line_end": 5
+      },
+      {
+        "image": "07_videnske_kvitance_1628.svg",
+        "line_start": 1,
+        "line_end": 5
+      }
+    ],
+    "passages": [
+      {
+        "chunk_id": 3,
+        "image": "01_sevillsky_dluh_1622.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 6,
+        "text": "[Listina: 01_sevillsky_dluh_1622.svg | Datum: 1622-05-14 | Místo: Sevilla | Typ: dlužní úpis | Jazyk: španělština]\nEn Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.",
+        "score": 0.96,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 15,
+        "image": "05_sevillska_upominka_1626.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 05_sevillska_upominka_1626.svg | Datum: 1626-11-03 | Místo: Sevilla | Typ: upomínka | Jazyk: španělština]\nEn Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales\nde la cuenta del año 1622 que ha de remitirse vía Praga\nantes de la feria de primavera.",
+        "score": 0.93,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 21,
+        "image": "07_videnske_kvitance_1628.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 07_videnske_kvitance_1628.svg | Datum: 1628-08-30 | Místo: Vídeň | Typ: kvitance | Jazyk: němčina]\nWien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.",
+        "score": 0.9,
+        "graph_links": []
+      }
+    ],
+    "model": "demo-precomputed",
+    "used_embeddings": true,
+    "demo_precomputed": true
+  },
+  {
+    "question": "Jaká je role Heinricha von Steina mezi Vídní, Seville a Prahou?",
+    "keywords": [
+      "heinrich",
+      "stein",
+      "viden",
+      "vidni",
+      "komisar",
+      "clo",
+      "tolar"
+    ],
+    "answer": "Heinrich von Stein vystupuje jako císařský komisař ve Vídni. Již v květnu 1622 se s ním domlouvá sevillský kupec Don Mateo de Rojas na výpravě zboží [01_sevillsky_dluh_1622.svg:ř.5-6]. V září 1623 vydává Stein ve Vídni průvodní list pro zásilku soli a mědi do Prahy a Kocourkova se clem 350 tolarů pro Dvorskou komoru [02_vidensky_pruvodni_list_1623.svg:ř.2-5]. V srpnu 1628 pak spolu s Dvorskou komorou potvrzuje úplné vyrovnání všech účtů [07_videnske_kvitance_1628.svg:ř.2-5].",
+    "citations": [
+      {
+        "image": "02_vidensky_pruvodni_list_1623.svg",
+        "line_start": 1,
+        "line_end": 5
+      },
+      {
+        "image": "01_sevillsky_dluh_1622.svg",
+        "line_start": 1,
+        "line_end": 6
+      },
+      {
+        "image": "07_videnske_kvitance_1628.svg",
+        "line_start": 1,
+        "line_end": 5
+      }
+    ],
+    "passages": [
+      {
+        "chunk_id": 6,
+        "image": "02_vidensky_pruvodni_list_1623.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 02_vidensky_pruvodni_list_1623.svg | Datum: 1623-09-08 | Místo: Vídeň | Typ: průvodní list | Jazyk: němčina]\nGeben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein, kaiserlicher Kommissar, bekenne hiermit,\ndass die Sendung von Salz und Kupfer durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.",
+        "score": 0.96,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 3,
+        "image": "01_sevillsky_dluh_1622.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 6,
+        "text": "[Listina: 01_sevillsky_dluh_1622.svg | Datum: 1622-05-14 | Místo: Sevilla | Typ: dlužní úpis | Jazyk: španělština]\nEn Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.",
+        "score": 0.93,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 21,
+        "image": "07_videnske_kvitance_1628.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 07_videnske_kvitance_1628.svg | Datum: 1628-08-30 | Místo: Vídeň | Typ: kvitance | Jazyk: němčina]\nWien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.",
+        "score": 0.9,
+        "graph_links": []
+      }
+    ],
+    "model": "demo-precomputed",
+    "used_embeddings": true,
+    "demo_precomputed": true
+  },
+  {
+    "question": "Kdo je Kateřina Bílková a jaké transakce se jí týkají?",
+    "keywords": [
+      "katerina",
+      "bilkova",
+      "bilkove",
+      "sklad",
+      "600",
+      "pujck"
+    ],
+    "answer": "Kateřina Bílková je měšťanka v Praze, která dne 21. 6. 1625 prodala Johannu Neumanovi a obci Kocourkov svůj podíl na solném skladu za 600 zlatých rýnských se souhlasem Solního úřadu [04_prazska_smlouva_1625.svg:ř.2-4]. V dubnu 1627 navíc poskytla půjčku, díky níž obec Kocourkov splatila dluh 250 zl. r. Solnímu úřadu [06_kocourkov_vyrovnani_1627.svg:ř.3-4].",
+    "citations": [
+      {
+        "image": "04_prazska_smlouva_1625.svg",
+        "line_start": 1,
+        "line_end": 5
+      },
+      {
+        "image": "06_kocourkov_vyrovnani_1627.svg",
+        "line_start": 1,
+        "line_end": 4
+      }
+    ],
+    "passages": [
+      {
+        "chunk_id": 12,
+        "image": "04_prazska_smlouva_1625.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 5,
+        "text": "[Listina: 04_prazska_smlouva_1625.svg | Datum: 1625-06-21 | Místo: Praha | Typ: kupní smlouva | Jazyk: němčina]\nGeschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova, Bürgerin in Prag, verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.",
+        "score": 0.96,
+        "graph_links": []
+      },
+      {
+        "chunk_id": 18,
+        "image": "06_kocourkov_vyrovnani_1627.svg",
+        "chunk_kind": "transcription",
+        "line_start": 1,
+        "line_end": 4,
+        "text": "[Listina: 06_kocourkov_vyrovnani_1627.svg | Datum: 1627-04-19 | Místo: Kocourkov | Typ: smírčí zápis | Jazyk: čeština]\nW Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.",
+        "score": 0.93,
+        "graph_links": []
+      }
+    ],
+    "model": "demo-precomputed",
+    "used_embeddings": true,
+    "demo_precomputed": true
+  }
+]

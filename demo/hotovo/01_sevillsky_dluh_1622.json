@@ -1,0 +1,163 @@
+{
+  "image": "01_sevillsky_dluh_1622.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "es",
+  "context": "Sevilla, 1622, smyšlený obchodní list",
+  "gemini_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibi\nde la Camara de Comercio de Sevilla mil y doscientos reales\npara la expedicion de especias [?] hacia Viena y Praga.\nSera fiadora Doña Clara de Mendoza segun lo concertado\ncon el comisario Heinrich von Stein en Viena.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.",
+    "expanded_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas, mercader de esta ciudad, otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.",
+    "translation_cs": "V Seville dne čtrnáctého května roku tisícího šestistého dvacátého druhého.\nJá, Don Mateo de Rojas, kupec tohoto města, stvrzuji, že jsem přijal\nod Kupecké komory v Seville tisíc dvě stě reálů\nna výpravu koření a stříbra směrem do Vídně a Prahy.\nRučitelkou bude Doña Clara de Mendoza podle ujednání\ns komisařem Heinrichem von Steinem ve Vídni.",
+    "disputed_readings": [
+      {
+        "line": "ř. 4",
+        "gemini_reading": "especias [?]",
+        "claude_reading": "especias y plata",
+        "reason": "Zkratka za slovem especias odpovídá „y plata“ (a stříbra)."
+      }
+    ],
+    "summary_cs": "Kupec Don Mateo de Rojas potvrzuje v Seville dne 14. 5. 1622 přijetí 1 200 reálů od Kupecké komory na výpravu koření a stříbra do Vídně a Prahy; ručitelkou je Doña Clara de Mendoza.",
+    "language": "španělština",
+    "script": "procesal",
+    "document_type": "dlužní úpis",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-ES-01",
+      "call_number": "Karton I",
+      "folio": "fol. 1r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "červená vosková pečeť obchodníka"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "catorce de mayo de mil y seiscientos y veinte y dos",
+      "normalized": "1622-05-14",
+      "meaning": "datum sepsání dlužního úpisu",
+      "quote": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Sevilla",
+      "name_modern": "Sevilla",
+      "role": "místo vydání",
+      "quote": "En Sevilla a catorce de mayo",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Don Mateo de Rojas",
+        "name_normalized": "Mateo de Rojas",
+        "role": "pisatel",
+        "title_or_function": "kupec v Seville",
+        "quote": "Yo Don Mateo de Rojas mercader desta ciudad",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Doña Clara de Mendoza",
+        "name_normalized": "Clara de Mendoza",
+        "role": "zmíněný",
+        "title_or_function": "ručitelka",
+        "quote": "Será fiadora Doña Clara de Mendoza",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Heinrich von Stein",
+        "name_normalized": "Heinrich von Stein",
+        "role": "adresát",
+        "title_or_function": "komisař ve Vídni",
+        "quote": "con el comisario Heinrich von Stein en Viena",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Sevilla",
+        "name_modern": "Sevilla",
+        "role": "místo vydání",
+        "quote": "En Sevilla",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Viena",
+        "name_modern": "Vídeň",
+        "role": "zmíněné",
+        "quote": "hacia Viena y Praga",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Praga",
+        "name_modern": "Praha",
+        "role": "zmíněné",
+        "quote": "hacia Viena y Praga",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Cámara de Comercio de Sevilla",
+        "name_normalized": "Kupecká komora v Seville",
+        "quote": "de la Cámara de Comercio de Sevilla"
+      }
+    ],
+    "dates_mentioned": [],
+    "amounts": [
+      {
+        "as_written": "mil y doscientos reales",
+        "value": 1200.0,
+        "currency": "reálů",
+        "meaning": "úvěr na výpravu koření a stříbra",
+        "quote": "mil y doscientos reales",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "dálkový obchod",
+      "úvěr",
+      "koření a stříbro"
+    ],
+    "relations": [
+      {
+        "subject": "Mateo de Rojas",
+        "subject_type": "person",
+        "predicate": "přijal 1 200 reálů od",
+        "object": "Kupecká komora v Seville",
+        "object_type": "organization",
+        "quote": "recibí de la Cámara de Comercio de Sevilla mil y doscientos reales",
+        "uncertain": false
+      },
+      {
+        "subject": "Clara de Mendoza",
+        "subject_type": "person",
+        "predicate": "ručí za",
+        "object": "Mateo de Rojas",
+        "object_type": "person",
+        "quote": "Será fiadora Doña Clara de Mendoza",
+        "uncertain": false
+      },
+      {
+        "subject": "Mateo de Rojas",
+        "subject_type": "person",
+        "predicate": "vypravuje zboží pro",
+        "object": "Heinrich von Stein",
+        "object_type": "person",
+        "quote": "según lo concertado con el comisario Heinrich von Stein en Viena",
+        "uncertain": false
+      }
+    ]
+  }
+}

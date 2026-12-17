@@ -1,0 +1,146 @@
+{
+  "image": "02_vidensky_pruvodni_list_1623.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "de",
+  "context": "Vídeň, 1623, smyšlený průvodní list",
+  "gemini_transcription": "Geben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein kaiserlicher Kommissar bekenne hiermit\ndass die Sendung von Salz und Kupfer [?] durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "Geben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein, kaiserlicher Kommissar, bekenne hiermit,\ndass die Sendung von Salz und Kupfer durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.",
+    "expanded_transcription": "Gegeben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein, kaiserlicher Kommissar, bekenne hiermit,\ndass die Sendung von Salz und Kupfer durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.",
+    "translation_cs": "Dáno ve Vídni osmého září léta 1623.\nJá, Heinrich von Stein, císařský komisař, tímto osvědčuji,\nže zásilka soli a mědi byla skrze Mattea de Roxas\nvypravena do Prahy a Kocourkova.\nClo pro Dvorskou komoru ve Vídni činí 350 tolarů.",
+    "disputed_readings": [
+      {
+        "line": "ř. 3",
+        "gemini_reading": "Kupfer [?]",
+        "claude_reading": "Kupfer",
+        "reason": "Ligatura pf v kurentu je zřetelná při srovnání s dolními tahy."
+      }
+    ],
+    "summary_cs": "Císařský komisař Heinrich von Stein vydává ve Vídni 8. 9. 1623 průvodní list pro zásilku soli a mědi od Mattea de Roxas do Prahy a Kocourkova se clem 350 tolarů.",
+    "language": "němčina",
+    "script": "kurent",
+    "document_type": "průvodní list",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-DE-02",
+      "call_number": "Karton I",
+      "folio": "fol. 4r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "přitištěná úřední pečeť"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "am achten Septembris Anno 1623",
+      "normalized": "1623-09-08",
+      "meaning": "datum vydání průvodního listu",
+      "quote": "Geben zu Wien am achten Septembris Anno 1623.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Wien",
+      "name_modern": "Vídeň",
+      "role": "místo vydání",
+      "quote": "Geben zu Wien",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Heinrich von Stein",
+        "name_normalized": "Heinrich von Stein",
+        "role": "pisatel",
+        "title_or_function": "císařský komisař",
+        "quote": "Ich Heinrich von Stein, kaiserlicher Kommissar",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Matteo de Roxas",
+        "name_normalized": "Matteo de Roxas",
+        "role": "zmíněný",
+        "title_or_function": "kupec",
+        "quote": "durch Matteo de Roxas",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Wien",
+        "name_modern": "Vídeň",
+        "role": "místo vydání",
+        "quote": "Geben zu Wien",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Prag",
+        "name_modern": "Praha",
+        "role": "zmíněné",
+        "quote": "nach Prag und Kocourkov",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Kocourkov",
+        "name_modern": "Kocourkov",
+        "role": "zmíněné",
+        "quote": "nach Prag und Kocourkov",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Hofkammer in Wien",
+        "name_normalized": "Dvorská komora ve Vídni",
+        "quote": "zur Hofkammer in Wien"
+      }
+    ],
+    "dates_mentioned": [],
+    "amounts": [
+      {
+        "as_written": "350 Taler",
+        "value": 350.0,
+        "currency": "tolarů",
+        "meaning": "clo z přepravy soli a mědi",
+        "quote": "beträgt 350 Taler",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "clo",
+      "sůl",
+      "průvodní list"
+    ],
+    "relations": [
+      {
+        "subject": "Heinrich von Stein",
+        "subject_type": "person",
+        "predicate": "vydává průvodní list pro",
+        "object": "Matteo de Roxas",
+        "object_type": "person",
+        "quote": "die Sendung von Salz und Kupfer durch Matteo de Roxas",
+        "uncertain": false
+      },
+      {
+        "subject": "Matteo de Roxas",
+        "subject_type": "person",
+        "predicate": "platí clo 350 tolarů",
+        "object": "Dvorská komora ve Vídni",
+        "object_type": "organization",
+        "quote": "Der Zoll zur Hofkammer in Wien beträgt 350 Taler.",
+        "uncertain": false
+      }
+    ]
+  }
+}

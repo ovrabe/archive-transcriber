@@ -168,14 +168,13 @@ def resolve_alias(entity_type: str, canonical: str, as_written: str, lookup: dic
     return clean_text(current) or base
 
 
-def add_alias(
-    output_dir: Path,
+def merge_aliases(
+    aliases: dict,
     entity_type: str,
     sources: list[str],
     target: str,
-    db_path: Path | None = None,
-) -> dict:
-    """Přidá sloučení variant entit do aliasy.json a přestaví korpus.db."""
+) -> tuple[dict, str, list[str]]:
+    """Sloučí varianty entit do kopie slovníku aliasů v paměti bez zápisu na disk."""
     if entity_type not in ENTITY_TYPES:
         raise ValueError(f"Neplatný typ entity: {entity_type}")
     target_clean = clean_text(target)
@@ -195,9 +194,13 @@ def add_alias(
     if not cleaned_sources:
         raise ValueError("Vyberte alespoň jeden zdrojový název odlišný od cílového názvu.")
 
-    aliases = load_aliases(output_dir)
-    bucket = aliases[entity_type]
+    result = _empty_aliases()
+    for t in ENTITY_TYPES:
+        result[t] = dict((aliases or {}).get(t) or {})
+    if isinstance((aliases or {}).get("_flat"), dict):
+        result["_flat"] = dict(aliases["_flat"])
 
+    bucket = result[entity_type]
     # Zploštění stávajících aliasů, které mířily na některý ze slučovaných zdrojů, a odstranění cyklu na cíl.
     updated_bucket = {}
     for existing_src, existing_dst in bucket.items():
@@ -217,15 +220,28 @@ def add_alias(
                 del updated_bucket[k]
         updated_bucket[src] = target_clean
 
-    aliases[entity_type] = updated_bucket
-    save_aliases(output_dir, aliases)
-    stats = build_corpus(output_dir, db_path=db_path)
+    result[entity_type] = updated_bucket
+    return result, target_clean, cleaned_sources
+
+
+def add_alias(
+    output_dir: Path,
+    entity_type: str,
+    sources: list[str],
+    target: str,
+    db_path: Path | None = None,
+) -> dict:
+    """Přidá sloučení variant entit do aliasy.json a přestaví korpus.db."""
+    aliases = load_aliases(output_dir)
+    updated, target_clean, cleaned_sources = merge_aliases(aliases, entity_type, sources, target)
+    save_aliases(output_dir, updated)
+    stats = build_corpus(output_dir, db_path=db_path, aliases=updated)
     return {
         "ok": True,
         "entity_type": entity_type,
         "target": target_clean,
         "added": cleaned_sources,
-        "aliases": {t: aliases[t] for t in ENTITY_TYPES},
+        "aliases": {t: updated[t] for t in ENTITY_TYPES},
         "stats": stats,
     }
 
@@ -534,16 +550,16 @@ def _load_embedding_cache(db_path: Path) -> dict[str, tuple[bytes, str, int]]:
         conn.close()
 
 
-def build_corpus(output_dir: Path, db_path: Path | None = None) -> dict:
+def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict | None = None) -> dict:
     """Idempotentně sestaví SQLite databázi korpus.db ze všech *.json v output_dir."""
     output_dir = Path(output_dir)
     db_path = Path(db_path) if db_path is not None else (output_dir / DB_FILENAME)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     records = rejstrik.load_records(output_dir)
-    aliases = load_aliases(output_dir)
+    aliases = aliases if aliases is not None else load_aliases(output_dir)
     alias_lookup = _build_alias_lookup(aliases)
-    aliases_count = sum(len(aliases[t]) for t in ENTITY_TYPES) + len(aliases["_flat"])
+    aliases_count = sum(len(aliases.get(t) or {}) for t in ENTITY_TYPES) + len(aliases.get("_flat") or {})
 
     embedding_cache = _load_embedding_cache(db_path)
 

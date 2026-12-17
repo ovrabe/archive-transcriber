@@ -1,0 +1,2481 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archivní listiny</title>
+<style>
+  :root { --paper: #faf7f1; --card: #ffffff; --ink: #2b2620; --muted: #7a7066; --line: #e6dfd3;
+          --accent: #8a5a2b; --accent-bg: #f3e8da; --warn: #9a6a00; --warn-bg: #fbf1d9; --ok: #3d6b35; --org: #3b5b7c; --danger: #a93226; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 10; }
+  header h1 { font: 500 19px/1 Georgia, serif; margin: 0 6px 0 0; }
+  .view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--paper); }
+  .view-switch button { border: 0; border-radius: 0; background: transparent; padding: 6px 12px; color: var(--muted); font-weight: 500; }
+  .view-switch button.on { background: var(--accent); color: #fff; }
+  .doc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 auto; }
+  header .count { color: var(--muted); font-size: 13px; margin-right: auto; }
+  input, select, button { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); padding: 6px 9px; }
+  input[type=search] { flex: 1 1 200px; max-width: 260px; min-width: 140px; }
+  input[type=number] { width: 84px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { opacity: 0.92; }
+  button.small { padding: 3px 8px; font-size: 12.5px; }
+  .hidden { display: none !important; }
+
+  /* Pohled Listiny */
+  main#view-docs { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 59px); }
+  #list { overflow-y: auto; border-right: 1px solid var(--line); background: var(--card); }
+  .item { padding: 11px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:hover { background: #fcfaf6; } .item.active { background: var(--accent-bg); }
+  .item .date { font-weight: 500; } .item .type { color: var(--muted); font-size: 13px; }
+  .item .snippet { color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.35; }
+  .badges { margin-top: 4px; display: flex; gap: 5px; flex-wrap: wrap; }
+  .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: #f0ece4; color: var(--muted); display: inline-block; }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.person { background: #f3e8da; color: var(--accent); }
+  .badge.place { background: #e4efe2; color: var(--ok); }
+  .badge.organization { background: #e4ebf2; color: var(--org); }
+  .badge.semanticky { background: #f3e5ee; color: #7a3e65; }
+  #detail { overflow-y: auto; padding: 20px 24px 60px; }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+  h2 { font: 500 22px/1.3 Georgia, serif; margin: 0 0 4px; } h3 { font-size: 15px; margin: 26px 0 8px; }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+  .viewer { position: relative; height: 560px; background: #2a2622; border-radius: 8px; overflow: hidden; cursor: grab; }
+  .viewer img { position: absolute; left: 50%; top: 50%; max-width: 100%; max-height: 100%; transform-origin: center; user-select: none; -webkit-user-drag: none; }
+  .viewer .tools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; z-index: 1; }
+  .viewer .tools button { background: rgba(255,255,255,.9); padding: 3px 9px; }
+  .viewer .nophoto { color: #b8ae9f; padding: 40px; text-align: center; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 11px; color: var(--muted); }
+  .tabs button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 500; }
+  .tabs .copy-btn { margin-left: auto; border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; color: var(--ink); background: var(--card); }
+  .tabs .copy-btn:hover { border-color: var(--accent); }
+  .tab-badge { font-size: 11px; padding: 1px 5px; border-radius: 8px; margin-left: 5px; background: var(--warn-bg); color: var(--warn); }
+  .text { white-space: pre-wrap; font: 16px/1.65 Georgia, serif; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; height: 520px; overflow-y: auto; }
+  .line-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .line-row.hit { background: var(--warn-bg); border-radius: 4px; }
+  .ln { user-select: none; text-align: right; color: var(--muted); font: 12px/1.65 ui-monospace, SFMono-Regular, monospace; }
+  .line-txt { white-space: pre-wrap; min-width: 0; }
+  mark { background: var(--warn-bg); color: var(--warn); border-radius: 3px; padding: 0 2px; }
+  mark.found { background: #ffe08a; color: var(--ink); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .fact { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+  .fact .k { color: var(--muted); font-size: 12px; } .fact.warn { border-color: #e9cf8f; background: var(--warn-bg); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+  td.quote, .link-btn { font-family: Georgia, serif; color: var(--accent); cursor: pointer; }
+  td.quote:hover, .link-btn:hover { text-decoration: underline; }
+  .none { color: var(--muted); font-size: 14px; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+
+  /* Pohled Síť vztahů */
+  section#view-graph { display: flex; flex-direction: column; height: calc(100vh - 59px); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: #fdfbf7; }
+  .toolbar label.chk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--line); }
+  .toolbar .stats { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .graph-body { display: grid; grid-template-columns: minmax(0, 1fr) 390px; flex: 1 1 auto; min-height: 0; }
+  .graph-stage { position: relative; background: radial-gradient(circle at center, #fffdf9 0%, #f5efe4 100%); min-height: 360px; overflow: hidden; }
+  #graph-canvas-wrap { width: 100%; height: 100%; }
+  .graph-legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,0.92); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  #graph-panel { overflow-y: auto; border-left: 1px solid var(--line); background: var(--card); padding: 16px 18px 40px; }
+  .panel-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: var(--paper); }
+  .panel-card.merge { border-color: #d99b8f; background: #fdf4f2; }
+  .panel-card h4 { margin: 0 0 8px; font-size: 14px; }
+  .doc-ref { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; margin-bottom: 8px; }
+  .doc-ref .meta { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .doc-ref .q { font-family: Georgia, serif; font-size: 13.5px; color: var(--accent); margin: 4px 0; }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .pill { font-size: 12.5px; padding: 3px 9px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  .pill:hover { border-color: var(--accent); }
+  .msg-ok { color: var(--ok); font-size: 13px; margin-top: 6px; }
+  .msg-err { color: var(--danger); font-size: 13px; margin-top: 6px; }
+
+  /* Pohled Časová osa & částky */
+  section#view-timeline { padding: 16px 24px 60px; max-width: 1320px; margin: 0 auto; }
+  .timeline-chart-box { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0 20px; overflow-x: auto; }
+  .summary-tabs { display: flex; gap: 6px; margin: 10px 0 12px; flex-wrap: wrap; }
+  .summary-tabs button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--ink); font-weight: 500; }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+
+  /* Pohled Zeptej se archivu */
+  section#view-ask { padding: 18px 24px 60px; max-width: 1080px; margin: 0 auto; }
+  .ask-form { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+  .ask-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ask-row input[type=text] { flex: 1 1 320px; }
+  .ask-answer-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }
+  .ask-q { font-weight: 600; margin-bottom: 10px; color: var(--accent); }
+  .ask-body { white-space: pre-wrap; line-height: 1.65; font-size: 15px; }
+  .cite-link { display: inline-block; border: 1px solid #d9c3a5; background: var(--accent-bg); color: var(--accent); border-radius: 5px; padding: 0 6px; margin: 0 2px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, monospace; cursor: pointer; }
+  .cite-link:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .passage-list { display: grid; gap: 8px; margin-top: 12px; }
+  .passage-item { background: var(--paper); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; }
+  .passage-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+  .passage-text { font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
+
+  /* Přihlášení (AUTH_MODE=firebase) */
+  #auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(circle at top, #fffdf9 0%, var(--paper) 75%); }
+  .auth-card { width: 100%; max-width: 410px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 30px 28px; box-shadow: 0 10px 32px rgba(43, 38, 32, 0.08); text-align: center; }
+  .auth-card h1 { font: 500 24px/1.25 Georgia, serif; margin: 0 0 8px; }
+  .auth-card p { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+  .google-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; border: 1px solid #d7cfc2; border-radius: 8px; background: #ffffff; color: var(--ink); font-weight: 500; font-size: 15px; transition: border-color .15s, background .15s; }
+  .google-btn:hover { border-color: var(--accent); background: #fcfaf6; }
+  .google-btn:disabled { opacity: 0.6; cursor: wait; }
+  .auth-err { margin-top: 14px; color: var(--danger); font-size: 13.5px; min-height: 20px; }
+  .auth-bar { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .demo-banner { background: var(--warn-bg); border-bottom: 1px solid #e2c578; color: var(--warn); padding: 7px 20px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; text-align: center; }
+  .demo-banner strong { font-weight: 700; }
+  .demo-questions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+  .demo-questions-label { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
+  body.has-demo main#view-docs, body.has-demo section#view-graph { height: calc(100vh - 95px); }
+
+  @media (max-width: 1000px) {
+    header { gap: 8px; padding: 10px 14px; }
+    header select { flex: 1 1 130px; }
+    main#view-docs { grid-template-columns: 1fr; height: auto; }
+    #list { max-height: 260px; }
+    .split, .graph-body, .grid-2 { grid-template-columns: 1fr; }
+    .graph-stage { height: 420px; }
+    section#view-graph { height: auto; }
+    .viewer { height: 360px; }
+    .text { height: auto; max-height: 420px; }
+  }
+</style>
+</head>
+<body>
+<section id="auth-screen" class="hidden">
+  <div class="auth-card">
+    <h1>Archivní listiny</h1>
+    <p>Soukromý archiv – přihlaste se povoleným účtem Google.</p>
+    <button id="btn-google-login" class="google-btn" type="button">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88Z"/>
+        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.93H1.29v3.1A12 12 0 0 0 12 24Z"/>
+        <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4.01-3.1Z"/>
+        <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l4.01 3.1c.94-2.83 3.58-4.93 6.7-4.93Z"/>
+      </svg>
+      <span>Přihlásit se účtem Google</span>
+    </button>
+    <div id="auth-error" class="auth-err" role="alert"></div>
+  </div>
+</section>
+
+<div id="demo-banner" class="demo-banner hidden" role="status">
+  <strong>Veřejné demo se smyšlenými daty</strong>
+  <span>· Ukázkový korpus ze 17. století s vektorovými SVG náhledy (bez reálných archiválií a bez ukládání změn na disk).</span>
+</div>
+
+<header id="app-header">
+  <h1>Archivní listiny</h1>
+  <div class="view-switch" role="tablist">
+    <button id="nav-docs" class="on" type="button">Listiny</button>
+    <button id="nav-graph" type="button">Síť vztahů</button>
+    <button id="nav-timeline" type="button">Časová osa &amp; částky</button>
+    <button id="nav-ask" type="button">Zeptej se archivu</button>
+  </div>
+  <span class="count" id="count"></span>
+  <div id="doc-filters" class="doc-filters">
+    <input type="search" id="q" placeholder="Hledat jméno, místo, slovo…">
+    <select id="f-lang"></select><select id="f-type"></select><select id="f-year"></select>
+    <select id="f-flag">
+      <option value="">Vše</option><option value="disputed">Se spornými místy</option>
+      <option value="photo">Fotku je třeba dofotit</option>
+    </select>
+  </div>
+  <button id="btn-export-docx" class="small hidden" type="button" title="Stáhnout všechny listiny jako Word (.docx)">Word (.docx)</button>
+  <div id="auth-bar" class="auth-bar hidden">
+    <span id="auth-user"></span>
+    <button id="btn-logout" class="small" type="button">Odhlásit</button>
+  </div>
+</header>
+
+<main id="view-docs">
+  <nav id="list"></nav>
+  <section id="detail"><div class="empty">Vyberte stranu vlevo.</div></section>
+</main>
+
+<section id="view-graph" class="hidden">
+  <div class="toolbar">
+    <input type="search" id="g-q" placeholder="Filtrovat uzel…" style="max-width:190px">
+    <select id="g-lang"></select>
+    <label class="chk">Od <input type="number" id="g-year-from" placeholder="rok"></label>
+    <label class="chk">Do <input type="number" id="g-year-to" placeholder="rok"></label>
+    <div class="sep"></div>
+    <label class="chk"><input type="checkbox" class="g-type" value="person" checked> Osoby</label>
+    <label class="chk"><input type="checkbox" class="g-type" value="place" checked> Místa</label>
+    <label class="chk"><input type="checkbox" class="g-type" value="organization" checked> Instituce</label>
+    <div class="sep"></div>
+    <label class="chk"><input type="checkbox" class="g-rel" value="semanticky" checked> Sémantické vztahy</label>
+    <label class="chk"><input type="checkbox" class="g-rel" value="pisatel_adresat" checked> Pisatel → adresát</label>
+    <label class="chk"><input type="checkbox" class="g-rel" value="misto_vydani" checked> Místo vydání</label>
+    <label class="chk"><input type="checkbox" class="g-rel" value="ko_vyskyt" checked> Ko-výskyt</label>
+    <select id="g-predicate" title="Filtrovat podle konkrétního vztahu / predikátu">
+      <option value="">Predikát: vše</option>
+    </select>
+    <div class="sep"></div>
+    <button type="button" id="g-zoom-in" class="small" title="Přiblížit">+</button>
+    <button type="button" id="g-zoom-out" class="small" title="Oddálit">−</button>
+    <button type="button" id="g-fit" class="small">Přizpůsobit</button>
+    <span class="stats" id="g-stats"></span>
+  </div>
+  <div class="graph-body">
+    <div class="graph-stage">
+      <div id="graph-canvas-wrap"></div>
+      <div class="graph-legend">
+        <span><i class="dot" style="background:#8a5a2b"></i>Osoba</span>
+        <span><i class="dot" style="background:#3d6b35"></i>Místo</span>
+        <span><i class="dot" style="background:#3b5b7c"></i>Instituce</span>
+        <span><i class="dot" style="background:#7a3e65"></i>Sémantický vztah</span>
+        <span>Plná čára = přímý/sémantický vztah · Přerušovaná = ko-výskyt · Shift+klik = vybrat ke sloučení</span>
+      </div>
+    </div>
+    <aside id="graph-panel"></aside>
+  </div>
+</section>
+
+<section id="view-timeline" class="hidden">
+  <div class="toolbar" style="border:1px solid var(--line);border-radius:8px;margin-bottom:14px;">
+    <select id="t-lang"></select>
+    <label class="chk">Od <input type="number" id="t-year-from" placeholder="rok"></label>
+    <label class="chk">Do <input type="number" id="t-year-to" placeholder="rok"></label>
+    <select id="t-currency"></select>
+    <select id="t-kind">
+      <option value="">Všechna data</option>
+      <option value="document_date">Jen data vydání</option>
+      <option value="mentioned">Jen zmíněná data</option>
+    </select>
+    <button type="button" id="t-reset" class="small">Zrušit filtry</button>
+    <span class="stats" id="t-stats"></span>
+  </div>
+  <div class="timeline-chart-box">
+    <h3 style="margin-top:0">Rozložení dat v čase</h3>
+    <div id="t-chart"></div>
+  </div>
+  <h3>Chronologická časová osa událostí</h3>
+  <div id="t-events"></div>
+  <h3>Přehled částek</h3>
+  <div class="summary-tabs">
+    <button type="button" class="on" data-sum="by_currency">Podle měny</button>
+    <button type="button" data-sum="by_person">Podle osoby</button>
+    <button type="button" data-sum="by_place">Podle místa</button>
+  </div>
+  <div id="t-summary" style="margin-bottom:18px;"></div>
+  <h3>Všechny zaznamenané částky</h3>
+  <div id="t-amounts"></div>
+</section>
+
+<section id="view-ask" class="hidden">
+  <form id="ask-form" class="ask-form">
+    <div class="ask-row">
+      <input type="text" id="a-question" placeholder="Zeptejte se na obsah listin, osoby, částky, místa… (např. Kdo psal z Vídně a kolik tolarů se zmiňuje?)" autocomplete="off">
+      <button type="submit" id="a-submit" class="primary">Zeptat se</button>
+    </div>
+    <div class="ask-row" style="margin-top:10px;">
+      <select id="a-lang"></select>
+      <label class="chk">Od <input type="number" id="a-year-from" placeholder="rok"></label>
+      <label class="chk">Do <input type="number" id="a-year-to" placeholder="rok"></label>
+      <span class="stats" id="a-status" style="margin-left:auto;color:var(--muted);font-size:13px;"></span>
+    </div>
+    <div id="demo-questions" class="demo-questions hidden"></div>
+  </form>
+  <div id="ask-results"></div>
+</section>
+
+<script id="data" type="application/json">[{"image": "01_sevillsky_dluh_1622.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "es", "context": "Sevilla, 1622, smyšlený obchodní list", "gemini_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibi\nde la Camara de Comercio de Sevilla mil y doscientos reales\npara la expedicion de especias [?] hacia Viena y Praga.\nSera fiadora Doña Clara de Mendoza segun lo concertado\ncon el comisario Heinrich von Stein en Viena.", "usage": [], "analysis": {"corrected_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas mercader desta ciudad otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.", "expanded_transcription": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.\nYo Don Mateo de Rojas, mercader de esta ciudad, otorgo que recibí\nde la Cámara de Comercio de Sevilla mil y doscientos reales\npara la expedición de especias y plata hacia Viena y Praga.\nSerá fiadora Doña Clara de Mendoza según lo concertado\ncon el comisario Heinrich von Stein en Viena.", "translation_cs": "V Seville dne čtrnáctého května roku tisícího šestistého dvacátého druhého.\nJá, Don Mateo de Rojas, kupec tohoto města, stvrzuji, že jsem přijal\nod Kupecké komory v Seville tisíc dvě stě reálů\nna výpravu koření a stříbra směrem do Vídně a Prahy.\nRučitelkou bude Doña Clara de Mendoza podle ujednání\ns komisařem Heinrichem von Steinem ve Vídni.", "disputed_readings": [{"line": "ř. 4", "gemini_reading": "especias [?]", "claude_reading": "especias y plata", "reason": "Zkratka za slovem especias odpovídá „y plata“ (a stříbra)."}], "summary_cs": "Kupec Don Mateo de Rojas potvrzuje v Seville dne 14. 5. 1622 přijetí 1 200 reálů od Kupecké komory na výpravu koření a stříbra do Vídně a Prahy; ručitelkou je Doña Clara de Mendoza.", "language": "španělština", "script": "procesal", "document_type": "dlužní úpis", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-ES-01", "call_number": "Karton I", "folio": "fol. 1r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 1, "other_features": "červená vosková pečeť obchodníka"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "catorce de mayo de mil y seiscientos y veinte y dos", "normalized": "1622-05-14", "meaning": "datum sepsání dlužního úpisu", "quote": "En Sevilla a catorce de mayo de mil y seiscientos y veinte y dos.", "uncertain": false}, "place_of_issue": {"name_as_written": "Sevilla", "name_modern": "Sevilla", "role": "místo vydání", "quote": "En Sevilla a catorce de mayo", "uncertain": false}, "persons": [{"name_as_written": "Don Mateo de Rojas", "name_normalized": "Mateo de Rojas", "role": "pisatel", "title_or_function": "kupec v Seville", "quote": "Yo Don Mateo de Rojas mercader desta ciudad", "uncertain": false}, {"name_as_written": "Doña Clara de Mendoza", "name_normalized": "Clara de Mendoza", "role": "zmíněný", "title_or_function": "ručitelka", "quote": "Será fiadora Doña Clara de Mendoza", "uncertain": false}, {"name_as_written": "Heinrich von Stein", "name_normalized": "Heinrich von Stein", "role": "adresát", "title_or_function": "komisař ve Vídni", "quote": "con el comisario Heinrich von Stein en Viena", "uncertain": false}], "places": [{"name_as_written": "Sevilla", "name_modern": "Sevilla", "role": "místo vydání", "quote": "En Sevilla", "uncertain": false}, {"name_as_written": "Viena", "name_modern": "Vídeň", "role": "zmíněné", "quote": "hacia Viena y Praga", "uncertain": false}, {"name_as_written": "Praga", "name_modern": "Praha", "role": "zmíněné", "quote": "hacia Viena y Praga", "uncertain": false}], "organizations": [{"name_as_written": "Cámara de Comercio de Sevilla", "name_normalized": "Kupecká komora v Seville", "quote": "de la Cámara de Comercio de Sevilla"}], "dates_mentioned": [], "amounts": [{"as_written": "mil y doscientos reales", "value": 1200.0, "currency": "reálů", "meaning": "úvěr na výpravu koření a stříbra", "quote": "mil y doscientos reales", "uncertain": false}], "topics": ["dálkový obchod", "úvěr", "koření a stříbro"], "relations": [{"subject": "Mateo de Rojas", "subject_type": "person", "predicate": "přijal 1 200 reálů od", "object": "Kupecká komora v Seville", "object_type": "organization", "quote": "recibí de la Cámara de Comercio de Sevilla mil y doscientos reales", "uncertain": false}, {"subject": "Clara de Mendoza", "subject_type": "person", "predicate": "ručí za", "object": "Mateo de Rojas", "object_type": "person", "quote": "Será fiadora Doña Clara de Mendoza", "uncertain": false}, {"subject": "Mateo de Rojas", "subject_type": "person", "predicate": "vypravuje zboží pro", "object": "Heinrich von Stein", "object_type": "person", "quote": "según lo concertado con el comisario Heinrich von Stein en Viena", "uncertain": false}]}, "photo_url": "../inbox/01_sevillsky_dluh_1622.svg"}, {"image": "02_vidensky_pruvodni_list_1623.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "de", "context": "Vídeň, 1623, smyšlený průvodní list", "gemini_transcription": "Geben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein kaiserlicher Kommissar bekenne hiermit\ndass die Sendung von Salz und Kupfer [?] durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.", "usage": [], "analysis": {"corrected_transcription": "Geben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein, kaiserlicher Kommissar, bekenne hiermit,\ndass die Sendung von Salz und Kupfer durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.", "expanded_transcription": "Gegeben zu Wien am achten Septembris Anno 1623.\nIch Heinrich von Stein, kaiserlicher Kommissar, bekenne hiermit,\ndass die Sendung von Salz und Kupfer durch Matteo de Roxas\nnach Prag und Kocourkov abgefertigt worden ist.\nDer Zoll zur Hofkammer in Wien beträgt 350 Taler.", "translation_cs": "Dáno ve Vídni osmého září léta 1623.\nJá, Heinrich von Stein, císařský komisař, tímto osvědčuji,\nže zásilka soli a mědi byla skrze Mattea de Roxas\nvypravena do Prahy a Kocourkova.\nClo pro Dvorskou komoru ve Vídni činí 350 tolarů.", "disputed_readings": [{"line": "ř. 3", "gemini_reading": "Kupfer [?]", "claude_reading": "Kupfer", "reason": "Ligatura pf v kurentu je zřetelná při srovnání s dolními tahy."}], "summary_cs": "Císařský komisař Heinrich von Stein vydává ve Vídni 8. 9. 1623 průvodní list pro zásilku soli a mědi od Mattea de Roxas do Prahy a Kocourkova se clem 350 tolarů.", "language": "němčina", "script": "kurent", "document_type": "průvodní list", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-DE-02", "call_number": "Karton I", "folio": "fol. 4r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 1, "other_features": "přitištěná úřední pečeť"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "am achten Septembris Anno 1623", "normalized": "1623-09-08", "meaning": "datum vydání průvodního listu", "quote": "Geben zu Wien am achten Septembris Anno 1623.", "uncertain": false}, "place_of_issue": {"name_as_written": "Wien", "name_modern": "Vídeň", "role": "místo vydání", "quote": "Geben zu Wien", "uncertain": false}, "persons": [{"name_as_written": "Heinrich von Stein", "name_normalized": "Heinrich von Stein", "role": "pisatel", "title_or_function": "císařský komisař", "quote": "Ich Heinrich von Stein, kaiserlicher Kommissar", "uncertain": false}, {"name_as_written": "Matteo de Roxas", "name_normalized": "Matteo de Roxas", "role": "zmíněný", "title_or_function": "kupec", "quote": "durch Matteo de Roxas", "uncertain": false}], "places": [{"name_as_written": "Wien", "name_modern": "Vídeň", "role": "místo vydání", "quote": "Geben zu Wien", "uncertain": false}, {"name_as_written": "Prag", "name_modern": "Praha", "role": "zmíněné", "quote": "nach Prag und Kocourkov", "uncertain": false}, {"name_as_written": "Kocourkov", "name_modern": "Kocourkov", "role": "zmíněné", "quote": "nach Prag und Kocourkov", "uncertain": false}], "organizations": [{"name_as_written": "Hofkammer in Wien", "name_normalized": "Dvorská komora ve Vídni", "quote": "zur Hofkammer in Wien"}], "dates_mentioned": [], "amounts": [{"as_written": "350 Taler", "value": 350.0, "currency": "tolarů", "meaning": "clo z přepravy soli a mědi", "quote": "beträgt 350 Taler", "uncertain": false}], "topics": ["clo", "sůl", "průvodní list"], "relations": [{"subject": "Heinrich von Stein", "subject_type": "person", "predicate": "vydává průvodní list pro", "object": "Matteo de Roxas", "object_type": "person", "quote": "die Sendung von Salz und Kupfer durch Matteo de Roxas", "uncertain": false}, {"subject": "Matteo de Roxas", "subject_type": "person", "predicate": "platí clo 350 tolarů", "object": "Dvorská komora ve Vídni", "object_type": "organization", "quote": "Der Zoll zur Hofkammer in Wien beträgt 350 Taler.", "uncertain": false}]}, "photo_url": "../inbox/02_vidensky_pruvodni_list_1623.svg"}, {"image": "03_kocourkov_stvrzenka_1624.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "cs", "context": "Kocourkov, 1624, smyšlená stvrzenka na sůl", "gemini_transcription": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.\nJa Jan Nowotny Purkmistr prziegal gsem od Solniho vradu\ndwadceti beček soli za summu 250 fl. r[enskych] [?].\nKterežto penize obec Kocourkowska powinn[a] gest zaplatiti\ndo swateho Waclawa tohož leta. Swiedek Jakub Kral pisarz.", "usage": [], "analysis": {"corrected_transcription": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.\nJa Jan Nowotny Purkmistr prziegal gsem od Solniho vradu\ndwadceti beček soli za summu 250 fl. r[enskych].\nKterežto penize obec Kocourkowska powinn[a] gest zaplatiti\ndo swateho Waclawa tohož leta. Swiedek Jakub Kral pisarz.", "expanded_transcription": "Léta Páně 1624 dne 12. března v Kocourkově.\nJá Jan Novotný, purkmistr, přejal jsem od Solního úřadu\ndvaceti beček soli za sumu 250 zlatých rýnských.\nKteréžto peníze obec kocourkovská povinna jest zaplatiti\ndo svatého Václava téhož léta. Svědek Jakub Král, písař.", "translation_cs": "Léta Páně 1624 dne 12. března v Kocourkově.\nJá, Jan Novotný, purkmistr, převzal jsem od Solního úřadu\ndvacet beček soli v hodnotě 250 zlatých rýnských.\nTyto peníze je obec Kocourkov povinna zaplatit\ndo svatého Václava téhož roku. Svědek Jakub Král, městský písař.", "disputed_readings": [], "summary_cs": "Purkmistr Jan Nowotny potvrzuje v Kocourkově 12. 3. 1624 převzetí 20 beček soli od Solního úřadu za 250 zlatých rýnských, splatných obcí do sv. Václava 1624.", "language": "čeština", "script": "humanistická kurzíva", "document_type": "stvrzenka", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-CS-03", "call_number": "Karton I", "folio": "fol. 7r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 1, "other_features": "městská pečeť Kocourkova"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "Leta Panie 1624 dnie 12. brzezna", "normalized": "1624-03-12", "meaning": "datum vystavení stvrzenky", "quote": "Leta Panie 1624 dnie 12. brzezna w Kocourkowie.", "uncertain": false}, "place_of_issue": {"name_as_written": "Kocourkow", "name_modern": "Kocourkov", "role": "místo vydání", "quote": "w Kocourkowie", "uncertain": false}, "persons": [{"name_as_written": "Jan Nowotny", "name_normalized": "Jan Nowotny", "role": "pisatel", "title_or_function": "purkmistr", "quote": "Ja Jan Nowotny Purkmistr", "uncertain": false}, {"name_as_written": "Jakub Kral", "name_normalized": "Jakub Kral", "role": "svědek", "title_or_function": "městský písař", "quote": "Swiedek Jakub Kral pisarz.", "uncertain": false}], "places": [{"name_as_written": "Kocourkow", "name_modern": "Kocourkov", "role": "místo vydání", "quote": "w Kocourkowie", "uncertain": false}], "organizations": [{"name_as_written": "Solni vrad", "name_normalized": "Solní úřad", "quote": "od Solniho vradu"}, {"name_as_written": "obec Kocourkowska", "name_normalized": "Obec Kocourkov", "quote": "obec Kocourkowska powinn[a] gest zaplatiti"}], "dates_mentioned": [{"as_written": "do swateho Waclawa tohož leta", "normalized": "1624-09-28", "meaning": "termín splatnosti dluhu za sůl", "quote": "do swateho Waclawa tohož leta.", "uncertain": false}], "amounts": [{"as_written": "250 fl. r.", "value": 250.0, "currency": "zl. r.", "meaning": "dluh obce Kocourkov za 20 beček soli", "quote": "za summu 250 fl. r[enskych].", "uncertain": false}], "topics": ["sůl", "obecní dluh", "stvrzenka"], "relations": [{"subject": "Obec Kocourkov", "subject_type": "organization", "predicate": "dluží 250 zl. r.", "object": "Solní úřad", "object_type": "organization", "quote": "obec Kocourkowska powinn[a] gest zaplatiti", "uncertain": false}, {"subject": "Jan Nowotny", "subject_type": "person", "predicate": "purkmistr v", "object": "Kocourkov", "object_type": "place", "quote": "Ja Jan Nowotny Purkmistr", "uncertain": false}, {"subject": "Jakub Kral", "subject_type": "person", "predicate": "písař v", "object": "Kocourkov", "object_type": "place", "quote": "Swiedek Jakub Kral pisarz.", "uncertain": false}]}, "photo_url": "../inbox/03_kocourkov_stvrzenka_1624.svg"}, {"image": "04_prazska_smlouva_1625.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "de", "context": "Praha, 1625, smyšlená kupní smlouva", "gemini_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova Bürgerin in Prag verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.", "usage": [], "analysis": {"corrected_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova, Bürgerin in Prag, verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.", "expanded_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova, Bürgerin in Prag, verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.", "translation_cs": "Stalo se v Praze dne 21. června 1625.\nPaní Kateřina Bílková, měšťanka v Praze, prodává počestnému\nJohannu Neumanovi a obci Kocourkov svůj podíl na solném skladu\nza 600 zlatých rýnských se souhlasem Solního úřadu\na pana Heinricha von Steina.", "disputed_readings": [], "summary_cs": "Pražská měšťanka Kateřina Bílková prodává dne 21. 6. 1625 Johannu Neumanovi a obci Kocourkov podíl na solném skladu za 600 zlatých rýnských.", "language": "němčina", "script": "kurent", "document_type": "kupní smlouva", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-DE-04", "call_number": "Karton II", "folio": "fol. 12r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 2, "other_features": "dvě přitištěné pečetě"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "den 21. Junii 1625", "normalized": "1625-06-21", "meaning": "datum uzavření kupní smlouvy", "quote": "Geschehen zu Prag den 21. Junii 1625.", "uncertain": false}, "place_of_issue": {"name_as_written": "Prag", "name_modern": "Praha", "role": "místo vydání", "quote": "Geschehen zu Prag", "uncertain": false}, "persons": [{"name_as_written": "Katerina Bilkova", "name_normalized": "Kateřina Bílková", "role": "pisatel", "title_or_function": "měšťanka v Praze", "quote": "Frau Katerina Bilkova, Bürgerin in Prag", "uncertain": false}, {"name_as_written": "Johann Neuman", "name_normalized": "Johann Neuman", "role": "adresát", "title_or_function": "kupec / zástupce obce", "quote": "dem ehrsamen Johann Neuman", "uncertain": false}, {"name_as_written": "Heinrich von Stein", "name_normalized": "Heinrich von Stein", "role": "zmíněný", "title_or_function": "císařský komisař", "quote": "und des Herrn Heinrich von Stein", "uncertain": false}], "places": [{"name_as_written": "Prag", "name_modern": "Praha", "role": "místo vydání", "quote": "Geschehen zu Prag", "uncertain": false}, {"name_as_written": "Kocourkov", "name_modern": "Kocourkov", "role": "zmíněné", "quote": "der Gemeinde Kocourkov", "uncertain": false}], "organizations": [{"name_as_written": "Gemeinde Kocourkov", "name_normalized": "Obec Kocourkov", "quote": "der Gemeinde Kocourkov"}, {"name_as_written": "Salzamt", "name_normalized": "Solní úřad", "quote": "des Salzamtes"}], "dates_mentioned": [], "amounts": [{"as_written": "600 Gulden rheinisch", "value": 600.0, "currency": "zl. r.", "meaning": "kupní cena za podíl na solném skladu", "quote": "um 600 Gulden rheinisch", "uncertain": false}], "topics": ["sůl", "kupní smlouva", "sklad"], "relations": [{"subject": "Kateřina Bílková", "subject_type": "person", "predicate": "prodává podíl za 600 zl. r.", "object": "Johann Neuman", "object_type": "person", "quote": "verkauft dem ehrsamen Johann Neuman", "uncertain": false}, {"subject": "Kateřina Bílková", "subject_type": "person", "predicate": "prodává podíl obci", "object": "Obec Kocourkov", "object_type": "organization", "quote": "und der Gemeinde Kocourkov ihren Anteil am Salzspeicher", "uncertain": false}]}, "photo_url": "../inbox/04_prazska_smlouva_1625.svg"}, {"image": "05_sevillska_upominka_1626.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "es", "context": "Sevilla, 1626, smyšlená upomínka dluhu", "gemini_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales [?]\nde la cuenta del año 1622 que ha de remitirse via Praga\nantes de la feria de primavera.", "usage": [], "analysis": {"corrected_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales\nde la cuenta del año 1622 que ha de remitirse vía Praga\nantes de la feria de primavera.", "expanded_transcription": "En Sevilla a tres de noviembre de 1626.\nYo Doña Clara de Mendoza escribo a Don Mateo de Rojas\ny al señor Heinrich von Stein sobre el resto de 450 reales\nde la cuenta del año 1622 que ha de remitirse vía Praga\nantes de la feria de primavera.", "translation_cs": "V Seville dne třetího listopadu 1626.\nJá, Doña Clara de Mendoza, píši Donu Mateovi de Rojas\na panu Heinrichu von Steinovi ohledně zbytku 450 reálů\nz účtu roku 1622, jenž má být zaslán přes Prahu\npřed jarním trhem.", "disputed_readings": [], "summary_cs": "Doña Clara de Mendoza upomíná ze Sevilly dne 3. 11. 1626 Matea de Rojas a Heinricha von Steina o doplatek 450 reálů z úvěru roku 1622 s převodem přes Prahu.", "language": "španělština", "script": "humanistická kurzíva", "document_type": "upomínka", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-ES-05", "call_number": "Karton II", "folio": "fol. 19v"}, "physical_features": {"document_form": "opis", "autograph_signature": "ne", "hands_count": 1, "other_features": "lehký stín u pravého okraje ukázky"}, "photo_quality": {"readability": "částečná", "issues": ["stín"], "note": "Ukázka pro filtr kvality snímku."}}, "entities": {"document_date": {"as_written": "tres de noviembre de 1626", "normalized": "1626-11-03", "meaning": "datum odeslání upomínky", "quote": "En Sevilla a tres de noviembre de 1626.", "uncertain": false}, "place_of_issue": {"name_as_written": "Sevilla", "name_modern": "Sevilla", "role": "místo vydání", "quote": "En Sevilla", "uncertain": false}, "persons": [{"name_as_written": "Doña Clara de Mendoza", "name_normalized": "Clara de Mendoza", "role": "pisatel", "title_or_function": "věřitelka", "quote": "Yo Doña Clara de Mendoza escribo", "uncertain": false}, {"name_as_written": "Don Mateo de Rojas", "name_normalized": "Mateo de Rojas", "role": "adresát", "title_or_function": "kupec", "quote": "escribo a Don Mateo de Rojas", "uncertain": false}, {"name_as_written": "Heinrich von Stein", "name_normalized": "Heinrich von Stein", "role": "adresát", "title_or_function": "císařský komisař", "quote": "y al señor Heinrich von Stein", "uncertain": false}], "places": [{"name_as_written": "Sevilla", "name_modern": "Sevilla", "role": "místo vydání", "quote": "En Sevilla", "uncertain": false}, {"name_as_written": "Praga", "name_modern": "Praha", "role": "zmíněné", "quote": "remitirse vía Praga", "uncertain": false}], "organizations": [], "dates_mentioned": [{"as_written": "del año 1622", "normalized": "1622", "meaning": "rok původního úvěru", "quote": "de la cuenta del año 1622", "uncertain": false}], "amounts": [{"as_written": "450 reales", "value": 450.0, "currency": "reálů", "meaning": "nesplacený zbytek dluhu z roku 1622", "quote": "sobre el resto de 450 reales", "uncertain": false}], "topics": ["upomínka", "dluh", "dálkový obchod"], "relations": [{"subject": "Clara de Mendoza", "subject_type": "person", "predicate": "upomíná 450 reálů po", "object": "Mateo de Rojas", "object_type": "person", "quote": "escribo a Don Mateo de Rojas y al señor Heinrich von Stein sobre el resto de 450 reales", "uncertain": false}, {"subject": "Clara de Mendoza", "subject_type": "person", "predicate": "píše ze", "object": "Sevilla", "object_type": "place", "quote": "En Sevilla a tres de noviembre de 1626. Yo Doña Clara de Mendoza escribo", "uncertain": false}]}, "photo_url": "../inbox/05_sevillska_upominka_1626.svg"}, {"image": "06_kocourkov_vyrovnani_1627.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "cs", "context": "Kocourkov, 1627, smyšlené vyrovnání dluhu", "gemini_transcription": "W Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.", "usage": [], "analysis": {"corrected_transcription": "W Kocourkowie dne 19. dubna 1627.\nJan Novotný purkmistr a Jakub Král písař stvrzují\npřed radou Obce Kocourkov, že dluh 250 zl. r. Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.", "expanded_transcription": "V Kocourkově dne 19. dubna 1627.\nJan Novotný, purkmistr, a Jakub Král, písař, stvrzují\npřed radou Obce Kocourkov, že dluh 250 zlatých rýnských Solnímu úřadu\nbyl řádně splacen pomocí půjčky od paní Kateřiny Bílkové z Prahy.", "translation_cs": "V Kocourkově dne 19. dubna 1627.\nPurkmistr Jan Novotný a písař Jakub Král potvrzují\npřed radou obce Kocourkov, že dluh 250 zlatých rýnských Solnímu úřadu\nbyl řádně uhrazen prostřednictvím půjčky od paní Kateřiny Bílkové z Prahy.", "disputed_readings": [], "summary_cs": "Jan Novotný a Jakub Král v Kocourkově 19. 4. 1627 stvrzují splacení dluhu 250 zl. r. Solnímu úřadu s pomocí půjčky od Kateřiny Bílkové z Prahy.", "language": "čeština", "script": "novogotická kurzíva", "document_type": "smírčí zápis", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-CS-06", "call_number": "Karton II", "folio": "fol. 25r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 1, "other_features": "zápis v městské knize"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "dne 19. dubna 1627", "normalized": "1627-04-19", "meaning": "datum smírčího zápisu", "quote": "W Kocourkowie dne 19. dubna 1627.", "uncertain": false}, "place_of_issue": {"name_as_written": "Kocourkow", "name_modern": "Kocourkov", "role": "místo vydání", "quote": "W Kocourkowie", "uncertain": false}, "persons": [{"name_as_written": "Jan Novotný", "name_normalized": "Jan Novotný", "role": "pisatel", "title_or_function": "purkmistr", "quote": "Jan Novotný purkmistr", "uncertain": false}, {"name_as_written": "Jakub Král", "name_normalized": "Jakub Král", "role": "svědek", "title_or_function": "písař", "quote": "a Jakub Král písař", "uncertain": false}, {"name_as_written": "Kateřiny Bílkové", "name_normalized": "Kateřina Bílková", "role": "zmíněný", "title_or_function": "věřitelka z Prahy", "quote": "od paní Kateřiny Bílkové z Prahy", "uncertain": false}], "places": [{"name_as_written": "Kocourkow", "name_modern": "Kocourkov", "role": "místo vydání", "quote": "W Kocourkowie", "uncertain": false}, {"name_as_written": "Prahy", "name_modern": "Praha", "role": "zmíněné", "quote": "z Prahy", "uncertain": false}], "organizations": [{"name_as_written": "Obec Kocourkov", "name_normalized": "Obec Kocourkov", "quote": "před radou Obce Kocourkov"}, {"name_as_written": "Solnímu úřadu", "name_normalized": "Solní úřad", "quote": "Solnímu úřadu"}], "dates_mentioned": [], "amounts": [{"as_written": "250 zl. r.", "value": 250.0, "currency": "zl. r.", "meaning": "splacený dluh za sůl", "quote": "dluh 250 zl. r. Solnímu úřadu", "uncertain": false}], "topics": ["splacení dluhu", "sůl", "půjčka"], "relations": [{"subject": "Obec Kocourkov", "subject_type": "organization", "predicate": "splácí dluh 250 zl. r.", "object": "Solní úřad", "object_type": "organization", "quote": "dluh 250 zl. r. Solnímu úřadu byl řádně splacen", "uncertain": false}, {"subject": "Kateřina Bílková", "subject_type": "person", "predicate": "půjčuje prostředky obci", "object": "Obec Kocourkov", "object_type": "organization", "quote": "pomocí půjčky od paní Kateřiny Bílkové z Prahy", "uncertain": false}]}, "photo_url": "../inbox/06_kocourkov_vyrovnani_1627.svg"}, {"image": "07_videnske_kvitance_1628.svg", "processed": "2026-12-17", "gemini_model": "demo-synthetic", "claude_model": "demo-synthetic", "entity_model": "demo-synthetic", "prompt_version": "demo-v1", "language_hint": "de", "context": "Vídeň, 1628, závěrečná kvitance", "gemini_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.", "usage": [], "analysis": {"corrected_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.", "expanded_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.", "translation_cs": "Ve Vídni dne 30. srpna 1628.\nDvorská komora ve Vídni a Heinrich von Stein potvrzují\nMateovi de Rojas, Claře de Mendoza a Janu Novotnému,\nže všechny účty na 1 200 reálů a 350 tolarů\njsou úplně vyrovnány.", "disputed_readings": [], "summary_cs": "Dvorská komora ve Vídni a Heinrich von Stein dne 30. 8. 1628 potvrzují Mateovi de Rojas, Claře de Mendoza a Janu Novotnému úplné vyrovnání všech účtů (1 200 reálů a 350 tolarů).", "language": "němčina", "script": "kurent", "document_type": "kvitance", "continuity": "celá listina", "visible_archival_data": {"archive_stamp": "DEMO-DE-07", "call_number": "Karton III", "folio": "fol. 31r"}, "physical_features": {"document_form": "originál", "autograph_signature": "ano", "hands_count": 1, "other_features": "velká pečeť Dvorské komory"}, "photo_quality": {"readability": "dobrá", "issues": [], "note": ""}}, "entities": {"document_date": {"as_written": "den 30. Augusti 1628", "normalized": "1628-08-30", "meaning": "datum vydání závěrečné kvitance", "quote": "Wien den 30. Augusti 1628.", "uncertain": false}, "place_of_issue": {"name_as_written": "Wien", "name_modern": "Vídeň", "role": "místo vydání", "quote": "Wien den 30. Augusti 1628.", "uncertain": false}, "persons": [{"name_as_written": "Heinrich von Stein", "name_normalized": "Heinrich von Stein", "role": "pisatel", "title_or_function": "císařský komisař", "quote": "und Heinrich von Stein quittieren", "uncertain": false}, {"name_as_written": "Mateo de Rojas", "name_normalized": "Mateo de Rojas", "role": "adresát", "title_or_function": "kupec", "quote": "Mateo de Rojas, Clara de Mendoza", "uncertain": false}, {"name_as_written": "Clara de Mendoza", "name_normalized": "Clara de Mendoza", "role": "adresát", "title_or_function": "ručitelka", "quote": "Clara de Mendoza und Jan Novotný", "uncertain": false}, {"name_as_written": "Jan Novotný", "name_normalized": "Jan Novotný", "role": "adresát", "title_or_function": "purkmistr", "quote": "und Jan Novotný", "uncertain": false}], "places": [{"name_as_written": "Wien", "name_modern": "Vídeň", "role": "místo vydání", "quote": "Wien den 30. Augusti 1628.", "uncertain": false}], "organizations": [{"name_as_written": "Hofkammer in Wien", "name_normalized": "Dvorská komora ve Vídni", "quote": "Die Hofkammer in Wien"}], "dates_mentioned": [], "amounts": [{"as_written": "1200 reales", "value": 1200.0, "currency": "reálů", "meaning": "vyrovnaný sevillský účet", "quote": "über 1200 reales", "uncertain": false}, {"as_written": "350 Taler", "value": 350.0, "currency": "tolarů", "meaning": "vyrovnaný celní účet", "quote": "und 350 Taler", "uncertain": false}], "topics": ["kvitance", "vyrovnání", "účetnictví"], "relations": [{"subject": "Dvorská komora ve Vídni", "subject_type": "organization", "predicate": "potvrzuje vyrovnání pro", "object": "Mateo de Rojas", "object_type": "person", "quote": "Die Hofkammer in Wien und Heinrich von Stein quittieren Mateo de Rojas", "uncertain": false}, {"subject": "Heinrich von Stein", "subject_type": "person", "predicate": "potvrzuje vyrovnání pro", "object": "Jan Novotný", "object_type": "person", "quote": "quittieren Mateo de Rojas, Clara de Mendoza und Jan Novotný", "uncertain": false}]}, "photo_url": "../inbox/07_videnske_kvitance_1628.svg"}]</script>
+<script>
+(function (global) {
+  "use strict";
+
+  const TYPE_COLORS = {
+    person: "#8a5a2b",
+    place: "#3d6b35",
+    organization: "#3b5b7c",
+    document: "#6e6259",
+  };
+
+  const EDGE_COLORS = {
+    semanticky: "#7a3e65",
+    pisatel_adresat: "#8a5a2b",
+    misto_vydani: "#3d6b35",
+    ko_vyskyt: "#b8ae9f",
+  };
+
+  function hashString(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) / 4294967295;
+  }
+
+  function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  class ArchivGraph {
+    constructor(container, options) {
+      this.container = container;
+      this.options = options || {};
+      this.nodes = [];
+      this.edges = [];
+      this.nodeMap = new Map();
+      this.neighbors = new Map();
+      this.mergeIds = new Set();
+
+      this.selectedNodeId = null;
+      this.selectedEdgeId = null;
+      this.hoverNode = null;
+      this.hoverEdge = null;
+
+      this.tx = 0;
+      this.ty = 0;
+      this.scale = 1;
+      this.width = 600;
+      this.height = 480;
+      this.dpr = Math.max(1, global.devicePixelRatio || 1);
+      this.rafId = null;
+      this.energy = 0;
+
+      this.container.style.position = "relative";
+      this.canvas = document.createElement("canvas");
+      this.canvas.style.display = "block";
+      this.canvas.style.width = "100%";
+      this.canvas.style.height = "100%";
+      this.canvas.style.cursor = "grab";
+
+      this.tooltip = document.createElement("div");
+      this.tooltip.style.position = "absolute";
+      this.tooltip.style.pointerEvents = "none";
+      this.tooltip.style.display = "none";
+      this.tooltip.style.padding = "4px 8px";
+      this.tooltip.style.borderRadius = "6px";
+      this.tooltip.style.background = "rgba(43, 38, 32, 0.92)";
+      this.tooltip.style.color = "#fff";
+      this.tooltip.style.fontSize = "12px";
+      this.tooltip.style.whiteSpace = "nowrap";
+      this.tooltip.style.zIndex = "5";
+
+      this.container.replaceChildren(this.canvas, this.tooltip);
+      this.ctx = this.canvas.getContext("2d");
+
+      this._bindEvents();
+      this._resize();
+      if (typeof ResizeObserver === "function") {
+        this._ro = new ResizeObserver(() => this._resize());
+        this._ro.observe(this.container);
+      }
+    }
+
+    _resize() {
+      const rect = this.container.getBoundingClientRect();
+      this.width = Math.max(200, Math.floor(rect.width || this.container.clientWidth || 600));
+      this.height = Math.max(200, Math.floor(rect.height || this.container.clientHeight || 480));
+      this.dpr = Math.max(1, global.devicePixelRatio || 1);
+      this.canvas.width = Math.floor(this.width * this.dpr);
+      this.canvas.height = Math.floor(this.height * this.dpr);
+      this.draw();
+    }
+
+    setData(data) {
+      const prevPos = new Map();
+      this.nodes.forEach((n) => prevPos.set(n.id, { x: n.x, y: n.y }));
+
+      const rawNodes = (data && data.nodes) || [];
+      const rawEdges = (data && data.edges) || [];
+
+      const typeOrder = { person: 0, place: 1, organization: 2, document: 3 };
+      const total = Math.max(1, rawNodes.length);
+      const radiusBase = Math.min(280, Math.max(110, Math.sqrt(total) * 44));
+
+      this.nodes = rawNodes.map((n, idx) => {
+        const old = prevPos.get(n.id);
+        const angle = (idx / total) * Math.PI * 2 + (typeOrder[n.entity_type] || 0) * 0.4;
+        const jitter = (hashString(n.id) - 0.5) * 46;
+        const r = radiusBase + jitter;
+        const nodeRadius = 7 + Math.min(13, Math.sqrt(n.doc_count || 1) * 4);
+        return Object.assign({}, n, {
+          x: old ? old.x : Math.cos(angle) * r,
+          y: old ? old.y : Math.sin(angle) * r,
+          vx: 0,
+          vy: 0,
+          radius: nodeRadius,
+        });
+      });
+
+      this.nodeMap = new Map(this.nodes.map((n) => [n.id, n]));
+      this.neighbors = new Map(this.nodes.map((n) => [n.id, new Set()]));
+
+      const pairGroups = new Map();
+      this.edges = [];
+      rawEdges.forEach((e) => {
+        const src = this.nodeMap.get(e.source);
+        const dst = this.nodeMap.get(e.target);
+        if (!src || !dst) return;
+        this.neighbors.get(src.id).add(dst.id);
+        this.neighbors.get(dst.id).add(src.id);
+        const key = src.id < dst.id ? `${src.id}||${dst.id}` : `${dst.id}||${src.id}`;
+        if (!pairGroups.has(key)) pairGroups.set(key, []);
+        const edgeObj = Object.assign({}, e, { srcNode: src, dstNode: dst, curveOffset: 0 });
+        pairGroups.get(key).push(edgeObj);
+        this.edges.push(edgeObj);
+      });
+
+      pairGroups.forEach((group) => {
+        if (group.length <= 1) return;
+        const step = 20;
+        const start = -((group.length - 1) * step) / 2;
+        group.forEach((edgeObj, i) => {
+          const sign = edgeObj.srcNode.id < edgeObj.dstNode.id ? 1 : -1;
+          edgeObj.curveOffset = (start + i * step) * sign;
+        });
+      });
+
+      if (this.selectedNodeId && !this.nodeMap.has(this.selectedNodeId)) {
+        this.selectedNodeId = null;
+      }
+      if (this.selectedEdgeId && !this.edges.some((e) => e.id === this.selectedEdgeId)) {
+        this.selectedEdgeId = null;
+      }
+
+      if (this.rafId) {
+        global.cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      if (this.nodes.length) {
+        for (let i = 0; i < 120; i += 1) {
+          this._stepPhysics(0.75);
+        }
+        this.fitView();
+        this.energy = 1;
+        this._animate();
+      } else {
+        this.draw();
+      }
+    }
+
+    setMergeHighlight(idSet) {
+      this.mergeIds = new Set(idSet || []);
+      this.draw();
+    }
+
+    selectNode(id) {
+      this.selectedNodeId = id || null;
+      this.selectedEdgeId = null;
+      this.draw();
+    }
+
+    selectEdge(id) {
+      this.selectedEdgeId = id || null;
+      this.selectedNodeId = null;
+      this.draw();
+    }
+
+    clearSelection() {
+      this.selectedNodeId = null;
+      this.selectedEdgeId = null;
+      this.draw();
+    }
+
+    zoomBy(factor, screenX, screenY) {
+      const sx = screenX != null ? screenX : this.width / 2;
+      const sy = screenY != null ? screenY : this.height / 2;
+      const before = this.screenToWorld(sx, sy);
+      this.scale = Math.max(0.18, Math.min(4.5, this.scale * factor));
+      const cx = this.width / 2;
+      const cy = this.height / 2;
+      this.tx = sx - cx - before.x * this.scale;
+      this.ty = sy - cy - before.y * this.scale;
+      this.draw();
+    }
+
+    fitView() {
+      if (!this.nodes.length) {
+        this.tx = 0;
+        this.ty = 0;
+        this.scale = 1;
+        this.draw();
+        return;
+      }
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      this.nodes.forEach((n) => {
+        minX = Math.min(minX, n.x - n.radius - 28);
+        maxX = Math.max(maxX, n.x + n.radius + 28);
+        minY = Math.min(minY, n.y - n.radius - 20);
+        maxY = Math.max(maxY, n.y + n.radius + 28);
+      });
+      const spanX = Math.max(80, maxX - minX);
+      const spanY = Math.max(80, maxY - minY);
+      const pad = 36;
+      const scaleX = (this.width - pad * 2) / spanX;
+      const scaleY = (this.height - pad * 2) / spanY;
+      this.scale = Math.max(0.25, Math.min(1.6, Math.min(scaleX, scaleY)));
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      this.tx = -midX * this.scale;
+      this.ty = -midY * this.scale;
+      this.draw();
+    }
+
+    worldToScreen(wx, wy) {
+      return {
+        x: this.width / 2 + this.tx + wx * this.scale,
+        y: this.height / 2 + this.ty + wy * this.scale,
+      };
+    }
+
+    screenToWorld(sx, sy) {
+      return {
+        x: (sx - this.width / 2 - this.tx) / this.scale,
+        y: (sy - this.height / 2 - this.ty) / this.scale,
+      };
+    }
+
+    _stepPhysics(alpha) {
+      const nodes = this.nodes;
+      const nCount = nodes.length;
+      if (!nCount) return 0;
+
+      const repulsion = 2400;
+      for (let i = 0; i < nCount; i += 1) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nCount; j += 1) {
+          const b = nodes[j];
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let distSq = dx * dx + dy * dy;
+          if (distSq < 16) {
+            dx = (hashString(a.id + b.id) - 0.5) * 4 || 1;
+            dy = (hashString(b.id + a.id) - 0.5) * 4 || 1;
+            distSq = dx * dx + dy * dy;
+          }
+          const dist = Math.sqrt(distSq);
+          const force = (repulsion * alpha) / distSq;
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          a.vx -= fx;
+          a.vy -= fy;
+          b.vx += fx;
+          b.vy += fy;
+        }
+      }
+
+      this.edges.forEach((e) => {
+        const a = e.srcNode;
+        const b = e.dstNode;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const baseIdeal = e.relation === "ko_vyskyt" ? 138 : (e.predicate ? 132 : 108);
+        const ideal = baseIdeal + Math.min(40, (e.weight || 1) * 6);
+        const k = e.relation === "ko_vyskyt" ? 0.025 : 0.045;
+        const force = (dist - ideal) * k * alpha;
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        a.vx += fx;
+        a.vy += fy;
+        b.vx -= fx;
+        b.vy -= fy;
+      });
+
+      let totalSpeed = 0;
+      nodes.forEach((n) => {
+        if (n._pinned) {
+          n.vx = 0;
+          n.vy = 0;
+          return;
+        }
+        n.vx += -n.x * 0.014 * alpha;
+        n.vy += -n.y * 0.014 * alpha;
+        n.vx *= 0.8;
+        n.vy *= 0.8;
+        const speed = Math.hypot(n.vx, n.vy);
+        if (speed > 18) {
+          n.vx = (n.vx / speed) * 18;
+          n.vy = (n.vy / speed) * 18;
+        }
+        n.x += n.vx;
+        n.y += n.vy;
+        totalSpeed += speed;
+      });
+      return totalSpeed / nCount;
+    }
+
+    _animate() {
+      const avgSpeed = this._stepPhysics(Math.max(0.15, this.energy));
+      this.energy *= 0.96;
+      this.draw();
+      if (avgSpeed > 0.14 && this.energy > 0.04) {
+        this.rafId = global.requestAnimationFrame(() => this._animate());
+      } else {
+        this.rafId = null;
+      }
+    }
+
+    _edgeControlPoint(edge) {
+      const p1 = this.worldToScreen(edge.srcNode.x, edge.srcNode.y);
+      const p2 = this.worldToScreen(edge.dstNode.x, edge.dstNode.y);
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+      if (!edge.curveOffset) return { p1, p2, cx: mx, cy: my };
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const off = edge.curveOffset * Math.min(1.4, this.scale);
+      return {
+        p1,
+        p2,
+        cx: mx - (dy / len) * off,
+        cy: my + (dx / len) * off,
+      };
+    }
+
+    _nodeAt(sx, sy) {
+      for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
+        const n = this.nodes[i];
+        const p = this.worldToScreen(n.x, n.y);
+        const r = n.radius * this.scale + 4;
+        if (Math.hypot(sx - p.x, sy - p.y) <= r) return n;
+      }
+      return null;
+    }
+
+    _edgeAt(sx, sy) {
+      let best = null;
+      let bestDist = 9;
+      for (let i = 0; i < this.edges.length; i += 1) {
+        const edge = this.edges[i];
+        const { p1, p2, cx, cy } = this._edgeControlPoint(edge);
+        const midX = edge.curveOffset ? (0.25 * p1.x + 0.5 * cx + 0.25 * p2.x) : ((p1.x + p2.x) / 2);
+        const midY = edge.curveOffset ? (0.25 * p1.y + 0.5 * cy + 0.25 * p2.y) : ((p1.y + p2.y) / 2);
+        if (edge.predicate && this.scale >= 0.42 && Math.abs(sx - midX) <= 44 && Math.abs(sy - midY) <= 11) {
+          const labelDist = Math.hypot((sx - midX) * 0.25, sy - midY);
+          if (labelDist < bestDist) {
+            bestDist = labelDist;
+            best = edge;
+            continue;
+          }
+        }
+        let dist;
+        if (!edge.curveOffset) {
+          dist = pointToSegmentDist(sx, sy, p1.x, p1.y, p2.x, p2.y);
+        } else {
+          // Aproximace kvadratické Bézierovy křivky dvěma úsečkami (včetně vrcholu uprostřed).
+          dist = Math.min(
+            pointToSegmentDist(sx, sy, p1.x, p1.y, midX, midY),
+            pointToSegmentDist(sx, sy, midX, midY, p2.x, p2.y)
+          );
+        }
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = edge;
+        }
+      }
+      return best;
+    }
+
+    draw() {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      const hasSelection = Boolean(this.selectedNodeId || this.selectedEdgeId);
+      const selectedNeighbors = this.selectedNodeId ? this.neighbors.get(this.selectedNodeId) : null;
+      const selectedEdge = this.selectedEdgeId ? this.edges.find((e) => e.id === this.selectedEdgeId) : null;
+
+      // Hrany
+      this.edges.forEach((edge) => {
+        const isActiveEdge = this.selectedEdgeId === edge.id ||
+          (this.selectedNodeId && (edge.source === this.selectedNodeId || edge.target === this.selectedNodeId)) ||
+          this.hoverEdge === edge;
+
+        const alpha = hasSelection ? (isActiveEdge ? 0.95 : 0.14) : (this.hoverEdge === edge ? 0.95 : 0.65);
+        const { p1, p2, cx, cy } = this._edgeControlPoint(edge);
+        const baseColor = EDGE_COLORS[edge.relation] || "#999";
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = (1.3 + Math.min(4.5, Math.sqrt(edge.weight || 1) * 1.1)) * (isActiveEdge ? 1.35 : 1);
+        if (edge.relation === "ko_vyskyt") {
+          ctx.setLineDash([5, 4]);
+        } else {
+          ctx.setLineDash([]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        if (edge.curveOffset) {
+          ctx.quadraticCurveTo(cx, cy, p2.x, p2.y);
+        } else {
+          ctx.lineTo(p2.x, p2.y);
+        }
+        ctx.stroke();
+
+        // Šipka u směrových vztahů
+        if (edge.directed) {
+          ctx.setLineDash([]);
+          const targetR = edge.dstNode.radius * this.scale + 3;
+          const refX = edge.curveOffset ? cx : p1.x;
+          const refY = edge.curveOffset ? cy : p1.y;
+          const ang = Math.atan2(p2.y - refY, p2.x - refX);
+          const tipX = p2.x - Math.cos(ang) * targetR;
+          const tipY = p2.y - Math.sin(ang) * targetR;
+          const arrowLen = Math.max(6, Math.min(11, 7 * Math.sqrt(this.scale)));
+          ctx.fillStyle = baseColor;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - arrowLen * Math.cos(ang - 0.42), tipY - arrowLen * Math.sin(ang - 0.42));
+          ctx.lineTo(tipX - arrowLen * Math.cos(ang + 0.42), tipY - arrowLen * Math.sin(ang + 0.42));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      });
+
+      // Popisky predikátů na hranách
+      this.edges.forEach((edge) => {
+        const isFocusedEdge = this.selectedEdgeId === edge.id || this.hoverEdge === edge;
+        const isActiveEdge = isFocusedEdge ||
+          Boolean(this.selectedNodeId && (edge.source === this.selectedNodeId || edge.target === this.selectedNodeId));
+        const showLabel = isFocusedEdge || (Boolean(edge.predicate) && (isActiveEdge || (!hasSelection && this.scale >= 0.42)));
+        if (!showLabel) return;
+
+        const rawText = edge.predicate || edge.relation_label || "";
+        if (!rawText) return;
+
+        const { p1, p2, cx, cy } = this._edgeControlPoint(edge);
+        const midX = edge.curveOffset ? (0.25 * p1.x + 0.5 * cx + 0.25 * p2.x) : ((p1.x + p2.x) / 2);
+        const midY = edge.curveOffset ? (0.25 * p1.y + 0.5 * cy + 0.25 * p2.y) : ((p1.y + p2.y) / 2);
+        const baseColor = EDGE_COLORS[edge.relation] || "#999";
+
+        const maxLen = isFocusedEdge ? 42 : 26;
+        const clipped = rawText.length > maxLen ? `${rawText.slice(0, maxLen - 1)}…` : rawText;
+        const suffix = (edge.uncertain && !clipped.includes("[?]")) ? " [?]" : "";
+        const label = clipped + suffix;
+
+        ctx.save();
+        const fontSize = Math.max(9.5, Math.min(12.5, 10.5 * Math.pow(this.scale, 0.2)));
+        ctx.font = `${isFocusedEdge ? "600" : "500"} ${fontSize.toFixed(1)}px -apple-system, "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(label).width;
+        const padX = 5;
+        const bh = fontSize + 5;
+        const bx = midX - tw / 2 - padX;
+        const by = midY - bh / 2;
+        const bw = tw + padX * 2;
+
+        ctx.fillStyle = isFocusedEdge ? "rgba(255, 255, 255, 0.97)" : "rgba(250, 247, 241, 0.91)";
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = isFocusedEdge ? 1.3 : 0.8;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(bx, by, bw, bh, 4);
+        } else {
+          ctx.rect(bx, by, bw, bh);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = edge.relation === "semanticky" ? "#5a2949" : "#3f3830";
+        ctx.fillText(label, midX, midY + 0.5);
+        ctx.restore();
+      });
+
+      // Uzly a popisky
+      this.nodes.forEach((node) => {
+        const isSelected = this.selectedNodeId === node.id ||
+          (selectedEdge && (selectedEdge.source === node.id || selectedEdge.target === node.id));
+        const isNeighbor = Boolean(selectedNeighbors && selectedNeighbors.has(node.id));
+        const isHovered = this.hoverNode === node;
+        const isMerge = this.mergeIds.has(node.id);
+        const dimmed = hasSelection && !isSelected && !isNeighbor;
+
+        const p = this.worldToScreen(node.x, node.y);
+        const r = Math.max(5, node.radius * this.scale);
+        const color = TYPE_COLORS[node.entity_type] || "#6e6259";
+
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.22 : 1;
+
+        if (isMerge) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
+          ctx.strokeStyle = "#c0392b";
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = isSelected || isHovered ? 2.8 : 1.5;
+        ctx.strokeStyle = isSelected || isHovered ? "#2b2620" : "#ffffff";
+        ctx.stroke();
+
+        // Popisek uzlu
+        if (!dimmed || isSelected || isNeighbor) {
+          const fontSize = Math.max(10.5, Math.min(14, 11.5 * Math.pow(this.scale, 0.25)));
+          ctx.font = `${isSelected ? "600" : "500"} ${fontSize.toFixed(1)}px -apple-system, "Segoe UI", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          const label = node.label.length > 30 ? `${node.label.slice(0, 28)}…` : node.label;
+          const tw = ctx.measureText(label).width;
+          const ly = p.y + r + 4;
+          ctx.fillStyle = "rgba(250, 247, 241, 0.88)";
+          ctx.fillRect(p.x - tw / 2 - 4, ly - 1, tw + 8, fontSize + 3);
+          ctx.fillStyle = "#2b2620";
+          ctx.fillText(label, p.x, ly);
+        }
+        ctx.restore();
+      });
+
+      ctx.restore();
+    }
+
+    _bindEvents() {
+      let dragNode = null;
+      let panning = false;
+      let startX = 0;
+      let startY = 0;
+      let startTx = 0;
+      let startTy = 0;
+      let moved = 0;
+
+      const relCoords = (ev) => {
+        const rect = this.canvas.getBoundingClientRect();
+        return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+      };
+
+      this.canvas.addEventListener("mousedown", (ev) => {
+        const pos = relCoords(ev);
+        startX = pos.x;
+        startY = pos.y;
+        moved = 0;
+        const hitNode = this._nodeAt(pos.x, pos.y);
+        if (hitNode) {
+          dragNode = hitNode;
+          dragNode._pinned = true;
+          this.canvas.style.cursor = "grabbing";
+        } else {
+          panning = true;
+          startTx = this.tx;
+          startTy = this.ty;
+          this.canvas.style.cursor = "grabbing";
+        }
+      });
+
+      this._onMove = (ev) => {
+        const pos = relCoords(ev);
+        if (dragNode) {
+          moved = Math.max(moved, Math.hypot(pos.x - startX, pos.y - startY));
+          if (moved > 3) {
+            const w = this.screenToWorld(pos.x, pos.y);
+            dragNode.x = w.x;
+            dragNode.y = w.y;
+            this.draw();
+          }
+          return;
+        }
+        if (panning) {
+          moved = Math.max(moved, Math.hypot(pos.x - startX, pos.y - startY));
+          this.tx = startTx + (pos.x - startX);
+          this.ty = startTy + (pos.y - startY);
+          this.draw();
+          return;
+        }
+        const rect = this.canvas.getBoundingClientRect();
+        if (ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom) {
+          if (this.hoverNode || this.hoverEdge) {
+            this.hoverNode = null;
+            this.hoverEdge = null;
+            this.tooltip.style.display = "none";
+            this.draw();
+          }
+          return;
+        }
+
+        const hn = this._nodeAt(pos.x, pos.y);
+        const he = hn ? null : this._edgeAt(pos.x, pos.y);
+        const changed = hn !== this.hoverNode || he !== this.hoverEdge;
+        this.hoverNode = hn;
+        this.hoverEdge = he;
+        this.canvas.style.cursor = hn || he ? "pointer" : "grab";
+        if (hn) {
+          this.tooltip.textContent = `${hn.label} (${hn.doc_count} listin) · Shift+klik pro sloučení`;
+          this.tooltip.style.left = `${Math.min(this.width - 180, pos.x + 12)}px`;
+          this.tooltip.style.top = `${Math.max(8, pos.y - 26)}px`;
+          this.tooltip.style.display = "block";
+        } else if (he) {
+          const arrow = he.directed ? "→" : "—";
+          const firstQuote = he.documents && he.documents[0] && he.documents[0].quote;
+          const quotePart = firstQuote ? ` · „${firstQuote.length > 46 ? firstQuote.slice(0, 45) + "…" : firstQuote}“` : "";
+          this.tooltip.textContent = `${he.source_label} ${arrow} ${he.target_label} (${he.relation_label}, ${he.weight}×)${quotePart}`;
+          this.tooltip.style.left = `${Math.min(this.width - 260, pos.x + 12)}px`;
+          this.tooltip.style.top = `${Math.max(8, pos.y - 26)}px`;
+          this.tooltip.style.display = "block";
+        } else {
+          this.tooltip.style.display = "none";
+        }
+        if (changed) this.draw();
+      };
+
+      this._onUp = (ev) => {
+        if (!dragNode && !panning) return;
+        const pos = relCoords(ev);
+        if (dragNode) {
+          dragNode._pinned = false;
+          if (moved <= 4) {
+            if (ev.shiftKey && this.options.onToggleMerge) {
+              this.options.onToggleMerge(dragNode);
+            } else {
+              this.selectNode(dragNode.id);
+              if (this.options.onSelectNode) this.options.onSelectNode(dragNode);
+            }
+          }
+          dragNode = null;
+          this.canvas.style.cursor = "pointer";
+          return;
+        }
+        panning = false;
+        this.canvas.style.cursor = "grab";
+        if (moved <= 4) {
+          const hitEdge = this._edgeAt(pos.x, pos.y);
+          if (hitEdge) {
+            this.selectEdge(hitEdge.id);
+            if (this.options.onSelectEdge) this.options.onSelectEdge(hitEdge);
+          } else {
+            this.clearSelection();
+            if (this.options.onClearSelection) this.options.onClearSelection();
+          }
+        }
+      };
+
+      global.addEventListener("mousemove", this._onMove);
+      global.addEventListener("mouseup", this._onUp);
+
+      this.canvas.addEventListener("wheel", (ev) => {
+        ev.preventDefault();
+        const pos = relCoords(ev);
+        this.zoomBy(ev.deltaY < 0 ? 1.14 : 1 / 1.14, pos.x, pos.y);
+      }, { passive: false });
+    }
+  }
+
+  global.ArchivGraph = ArchivGraph;
+})(window);
+
+const AUTH_CONFIG = {"mode": "none", "demo": true, "demo_questions": ["Kdo a kolik dluží za sůl v Kocourkově?", "Jaké částky v reálech se zmiňují v sevillských listinách?", "Jaká je role Heinricha von Steina mezi Vídní, Seville a Prahou?", "Kdo je Kateřina Bílková a jaké transakce se jí týkají?"]};
+const embeddedRecords = JSON.parse(document.getElementById("data").textContent);
+const IS_WEB = location.protocol === "http:" || location.protocol === "https:";
+const $ = (id) => document.getElementById(id);
+// Hledání bez ohledu na diakritiku a velikost písmen: "zeelandre" najde i "Zeelandre", "cerveny" i "červený".
+const fold = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const year = (r) => (r.entities.document_date.normalized || "").slice(0, 4);
+const needsPhoto = (r) => r.analysis.photo_quality.readability !== "dobrá" || r.analysis.photo_quality.issues.includes("uříznutý text");
+const title = (r) => r.entities.document_date.as_written ? `${r.entities.document_date.as_written}` : "bez data";
+const author = (r) => (r.entities.persons.find((p) => p.role === "pisatel") || {}).name_as_written || "";
+let records = [];
+let recordByImage = new Map();
+
+function fillSelect(id, label, values, onChange) {
+  const select = $(id);
+  select.replaceChildren();
+  select.append(new Option(label, ""));
+  [...new Set(values.filter(Boolean))].sort().forEach((v) => select.append(new Option(v, v)));
+  if (onChange) select.onchange = onChange;
+}
+
+let activeView = "docs";
+let ftsMatches = null; // Map(image -> searchResult) při aktivním FTS5 hledání
+let searchTimer = null;
+let fbState = null;
+
+$("f-flag").onchange = renderList;
+const exportAllBtn = $("btn-export-docx");
+
+function showAuthScreen(message = "") {
+  records = [];
+  recordByImage = new Map();
+  current = null;
+  $("list").replaceChildren();
+  $("detail").replaceChildren();
+  $("app-header").classList.add("hidden");
+  $("view-docs").classList.add("hidden");
+  $("view-graph").classList.add("hidden");
+  $("view-timeline").classList.add("hidden");
+  $("view-ask").classList.add("hidden");
+  $("auth-bar").classList.add("hidden");
+  $("auth-screen").classList.remove("hidden");
+  $("auth-error").textContent = message || "";
+}
+
+function hideAuthScreen(email = "") {
+  $("auth-screen").classList.add("hidden");
+  $("auth-error").textContent = "";
+  $("app-header").classList.remove("hidden");
+  if (AUTH_CONFIG.mode === "firebase") {
+    $("auth-user").textContent = email || AUTH_CONFIG.email || "";
+    $("auth-bar").classList.remove("hidden");
+  } else {
+    $("auth-bar").classList.add("hidden");
+  }
+  switchView(activeView || "docs");
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, { credentials: "same-origin", ...options });
+  if (res.status === 401 && AUTH_CONFIG.mode === "firebase") {
+    showAuthScreen("Přihlášení vypršelo. Přihlaste se prosím znovu.");
+    throw new Error("Vyžadováno přihlášení.");
+  }
+  return res;
+}
+
+function initRecords(nextRecords) {
+  records = Array.isArray(nextRecords) ? nextRecords : [];
+  recordByImage = new Map(records.map((r) => [r.image, r]));
+  records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
+  current = null;
+  ftsMatches = null;
+  timelineLoaded = false;
+  askInitialized = false;
+  if (graphInstance) fillSelect("g-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadGraph);
+  fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), renderList);
+  fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
+  fillSelect("f-year", "Rok: vše", records.map(year), renderList);
+  if (exportAllBtn) {
+    if (IS_WEB && records.length) {
+      exportAllBtn.classList.remove("hidden");
+      exportAllBtn.onclick = () => { location.href = "/api/export.docx"; };
+    } else {
+      exportAllBtn.classList.add("hidden");
+    }
+  }
+  renderList();
+  const first = sorted(visible())[0];
+  if (first) {
+    current = first;
+    renderList();
+    renderDetail(first);
+  } else {
+    $("detail").replaceChildren(el("div", "empty", records.length ? "Vyberte stranu vlevo." : "Zatím žádné zpracované strany."));
+  }
+}
+
+async function loadProtectedRecords() {
+  const res = await apiFetch("/api/records");
+  if (!res.ok) throw new Error("Nepodařilo se načíst archivní záznamy.");
+  const payload = await res.json();
+  initRecords(payload.records || []);
+}
+
+async function exchangeFirebaseToken(idToken) {
+  const res = await fetch("/api/session", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id_token: idToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || "Ověření účtu selhalo.");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function ensureFirebaseAuth() {
+  if (fbState) return fbState;
+  const cfg = AUTH_CONFIG.firebase || {};
+  if (!cfg.apiKey || !cfg.projectId) {
+    throw new Error("Chybí konfigurace Firebase (FIREBASE_API_KEY / FIREBASE_PROJECT_ID).");
+  }
+  const [appMod, authMod] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js"),
+  ]);
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(cfg);
+  const fbAuth = authMod.getAuth(app);
+  fbState = { fbAuth, authMod };
+  return fbState;
+}
+
+async function startGoogleLogin() {
+  const btn = $("btn-google-login");
+  btn.disabled = true;
+  $("auth-error").textContent = "";
+  try {
+    const { fbAuth, authMod } = await ensureFirebaseAuth();
+    const provider = new authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    let cred;
+    try {
+      cred = await authMod.signInWithPopup(fbAuth, provider);
+    } catch (popupErr) {
+      if (popupErr?.code === "auth/popup-blocked") {
+        await authMod.signInWithRedirect(fbAuth, provider);
+        return;
+      }
+      throw popupErr;
+    }
+    const idToken = await cred.user.getIdToken(true);
+    try {
+      const session = await exchangeFirebaseToken(idToken);
+      hideAuthScreen(session.email);
+      await loadProtectedRecords();
+    } catch (sessErr) {
+      if (sessErr?.status === 403) await authMod.signOut(fbAuth).catch(() => {});
+      throw sessErr;
+    }
+  } catch (err) {
+    if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
+      $("auth-error").textContent = "";
+    } else {
+      $("auth-error").textContent = err?.message || "Přihlášení se nezdařilo.";
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  try {
+    await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+  } catch {}
+  if (fbState) {
+    try { await fbState.authMod.signOut(fbState.fbAuth); } catch {}
+  }
+  showAuthScreen("");
+}
+
+$("q").oninput = () => {
+  if (!IS_WEB) { renderList(); return; }
+  clearTimeout(searchTimer);
+  const qVal = $("q").value.trim();
+  if (!qVal) { ftsMatches = null; renderList(); return; }
+  searchTimer = setTimeout(runWebSearch, 160);
+};
+
+async function runWebSearch() {
+  const qVal = $("q").value.trim();
+  if (!qVal) { ftsMatches = null; renderList(); return; }
+  try {
+    const params = new URLSearchParams({ q: qVal, limit: "500" });
+    const res = await apiFetch(`/api/search?${params.toString()}`);
+    if (!res.ok) throw new Error("search failed");
+    const payload = await res.json();
+    ftsMatches = new Map((payload.results || []).map((item, idx) => [item.image, { ...item, _rank: idx }]));
+  } catch {
+    ftsMatches = null;
+  }
+  renderList();
+}
+
+let current = null;
+let activeControls = null;
+const rotKey = (r) => `archivni-prepis:rot:${r.image}`;
+const TAB_KEY = "archivni-prepis:tab";
+const loadTab = () => { try { const v = localStorage.getItem(TAB_KEY); return v == null ? null : Number(v); } catch { return null; } };
+const saveTab = (idx) => { try { localStorage.setItem(TAB_KEY, String(idx)); } catch {} };
+const loadRotation = (r) => { try { return Number(localStorage.getItem(rotKey(r))) || 0; } catch { return 0; } };
+const saveRotation = (r, deg) => {
+  try {
+    const normalized = ((deg % 360) + 360) % 360;
+    if (normalized) localStorage.setItem(rotKey(r), String(normalized));
+    else localStorage.removeItem(rotKey(r));
+  } catch {}
+};
+
+function visible() {
+  const useFts = IS_WEB && $("q").value.trim() && ftsMatches !== null;
+  const words = fold($("q").value).split(/\s+/).filter(Boolean);
+  return records.filter((r) =>
+    (useFts ? ftsMatches.has(r.image) : words.every((w) => r._search.includes(w))) &&
+    (!$("f-lang").value || r.analysis.language === $("f-lang").value) &&
+    (!$("f-type").value || r.analysis.document_type === $("f-type").value) &&
+    (!$("f-year").value || year(r) === $("f-year").value) &&
+    ($("f-flag").value !== "disputed" || r.analysis.disputed_readings.length > 0) &&
+    ($("f-flag").value !== "photo" || needsPhoto(r)));
+}
+
+// Chronologicky (při FTS hledání podle relevance); strany bez data na konec.
+const sorted = (list) => {
+  if (IS_WEB && $("q").value.trim() && ftsMatches !== null) {
+    return list.sort((a, b) => (ftsMatches.get(a.image)?._rank ?? 9999) - (ftsMatches.get(b.image)?._rank ?? 9999));
+  }
+  return list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
+};
+
+function selectRecord(r, quoteToShow, targetLine, tabIndex) {
+  current = r;
+  renderList();
+  renderDetail(r);
+  const active = $("#list .item.active");
+  if (active) active.scrollIntoView({ block: "nearest" });
+  if ((quoteToShow || targetLine) && activeControls) {
+    const idx = tabIndex != null ? tabIndex : 1;
+    activeControls.show(idx, quoteToShow || null, targetLine || null, false);
+  }
+}
+
+function openDocumentFromOtherView(imageName, quoteToShow, targetLine, tabIndex) {
+  const rec = recordByImage.get(imageName);
+  if (!rec) return;
+  switchView("docs");
+  selectRecord(rec, quoteToShow, targetLine, tabIndex);
+}
+
+function renderList() {
+  const shown = sorted(visible());
+  $("count").textContent = `${shown.length} z ${records.length} stran`;
+  const list = $("list"); list.replaceChildren();
+  if (!shown.length) list.append(el("div", "empty", records.length ? "Nic neodpovídá hledání." : "Zatím žádné zpracované strany."));
+  shown.forEach((r) => {
+    const item = el("div", "item" + (r === current ? " active" : ""));
+    item.append(el("div", "date", title(r)), el("div", "type", [r.analysis.document_type, author(r)].filter(Boolean).join(" · ")));
+    const ftsHit = ftsMatches && ftsMatches.get(r.image);
+    if (ftsHit && ftsHit.snippet && $("q").value.trim()) {
+      item.append(el("div", "snippet", ftsHit.snippet));
+    }
+    const badges = el("div", "badges");
+    badges.append(el("span", "badge", r.analysis.language));
+    if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
+    if (needsPhoto(r)) badges.append(el("span", "badge warn", "dofotit"));
+    item.append(badges);
+    item.onclick = () => selectRecord(r);
+    list.append(item);
+  });
+}
+
+// Text s vyznačenými nejistými místy [?], volitelnými čísly řádků a případnou citací.
+function appendMarked(target, text, foundRef) {
+  const pattern = /\[\?\]|\[[^\]\n]{1,40}\]/g;
+  let last = 0, match;
+  const pushPlain = (s) => {
+    if (foundRef.q && s.includes(foundRef.q)) {
+      const i = s.indexOf(foundRef.q);
+      target.append(s.slice(0, i));
+      const m = el("mark", "found", foundRef.q);
+      target.append(m, s.slice(i + foundRef.q.length));
+      setTimeout(() => m.scrollIntoView({ block: "center" }), 0);
+      foundRef.q = null;
+    } else target.append(s);
+  };
+  while ((match = pattern.exec(text))) {
+    pushPlain(text.slice(last, match.index));
+    target.append(el("mark", "", match[0]));
+    last = pattern.lastIndex;
+  }
+  pushPlain(text.slice(last));
+}
+
+function markedText(text, found, numbered, targetLine) {
+  const box = el("div", "text");
+  const foundRef = { q: found };
+  if (!numbered) {
+    appendMarked(box, text, foundRef);
+    return box;
+  }
+  const hitLine = Number(targetLine) || 0;
+  let hitRow = null;
+  String(text || "").split("\n").forEach((line, idx) => {
+    const row = el("div", "line-row" + (hitLine === idx + 1 ? " hit" : ""));
+    if (hitLine === idx + 1) hitRow = row;
+    const txt = el("span", "line-txt");
+    appendMarked(txt, line || " ", foundRef);
+    row.append(el("span", "ln", String(idx + 1)), txt);
+    box.append(row);
+  });
+  // Pokud se nepodařilo zvýraznit přesná citace (např. "[?]"), sjedeme aspoň na číslo řádku.
+  if (foundRef.q !== null && hitRow) setTimeout(() => hitRow.scrollIntoView({ block: "center" }), 0);
+  return box;
+}
+
+async function copyText(text, btn) {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else {
+      const ta = el("textarea"); ta.value = text; document.body.append(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+    btn.textContent = "Zkopírováno ✓";
+  } catch { btn.textContent = "Nelze zkopírovat"; }
+  setTimeout(() => { btn.textContent = "Kopírovat"; }, 1400);
+}
+
+function photoViewer(r) {
+  const viewer = el("div", "viewer");
+  if (!r.photo_url) { viewer.append(el("div", "nophoto", `Fotka ${r.image} není ve složce s fotkami.`)); return { viewer, rotate: null }; }
+  const img = el("img"); img.src = r.photo_url; img.alt = r.image;
+  let scale = 1, rotation = loadRotation(r), x = 0, y = 0;
+  const apply = () => { img.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) rotate(${rotation}deg) scale(${scale})`; };
+  const rotate = () => { rotation = (rotation + 90) % 360; saveRotation(r, rotation); apply(); };
+  const tools = el("div", "tools");
+  [["↻", "Otočit (R)", rotate], ["+", "Přiblížit", () => { scale *= 1.4; apply(); }],
+   ["−", "Oddálit", () => { scale = Math.max(0.5, scale / 1.4); apply(); }],
+   ["⟲", "Původní", () => { scale = 1; rotation = 0; x = 0; y = 0; saveRotation(r, 0); apply(); }]]
+    .forEach(([label, hint, action]) => { const b = el("button", "", label); b.title = hint; b.onclick = (e) => { e.stopPropagation(); action(); }; tools.append(b); });
+  viewer.onwheel = (e) => { e.preventDefault(); scale = Math.min(12, Math.max(0.5, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); apply(); };
+  viewer.onmousedown = (e) => {
+    const startX = e.clientX - x, startY = e.clientY - y; viewer.style.cursor = "grabbing";
+    const move = (ev) => { x = ev.clientX - startX; y = ev.clientY - startY; apply(); };
+    const up = () => { viewer.style.cursor = ""; window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
+  apply(); viewer.append(tools, img);
+  return { viewer, rotate };
+}
+
+function table(headers, rows, quoteColumn, onQuote, lineColumn) {
+  if (!rows.length) return el("div", "none", "žádné");
+  const t = el("table"); const head = el("tr");
+  headers.forEach((h) => head.append(el("th", "", h))); t.append(head);
+  rows.forEach((row, rowIdx) => {
+    const tr = el("tr");
+    row.forEach((cell, i) => {
+      const clickable = i === quoteColumn && (cell || (lineColumn != null && row[lineColumn]));
+      const td = el("td", clickable ? "quote" : "", cell === "" || cell == null ? "—" : String(cell));
+      if (clickable) {
+        td.title = "Ukázat v přepisu";
+        td.onclick = () => onQuote(cell, lineColumn != null ? row[lineColumn] : null, rowIdx);
+      }
+      tr.append(td);
+    });
+    t.append(tr);
+  });
+  return t;
+}
+
+function renderDetail(r) {
+  const a = r.analysis, e = r.entities, d = $("detail");
+  d.replaceChildren(); d.scrollTop = 0;
+  const headRow = el("div");
+  headRow.style.cssText = "display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;";
+  headRow.append(el("h2", "", `${a.document_type}${author(r) ? " – " + author(r) : ""}`));
+  if (IS_WEB) {
+    const oneDocx = el("button", "small", "Stáhnout .docx");
+    oneDocx.type = "button";
+    oneDocx.title = "Exportovat tuto listinu do Wordu (.docx)";
+    oneDocx.onclick = () => { location.href = `/api/export.docx?image=${encodeURIComponent(r.image)}`; };
+    headRow.append(oneDocx);
+  }
+  d.append(headRow);
+  const place = e.place_of_issue.name_as_written ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}` : "místo neuvedeno";
+  d.append(el("div", "sub", `${title(r)} · ${place} · ${a.language}, ${a.script} · ${r.image}`));
+
+  const tabs = [["Regest", a.summary_cs, false], ["Přepis", a.corrected_transcription, true],
+                ["Rozepsaná verze", a.expanded_transcription, true], ["Překlad", a.translation_cs, false],
+                ["Surový přepis (Gemini)", r.gemini_transcription, true]];
+  const qCount = (String(a.corrected_transcription || "").match(/\[\?\]/g) || []).length;
+  const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div"), activeTab = 0;
+  const show = (index, found, targetLine, persist = true) => {
+    activeTab = index;
+    if (persist) saveTab(index);
+    [...tabBar.children].forEach((b, i) => { if (!b.classList.contains("copy-btn")) b.classList.toggle("on", i === index); });
+    const next = markedText(tabs[index][1] || "", found, tabs[index][2], targetLine); textBox.replaceWith(next); textBox = next;
+  };
+  tabs.forEach(([label], i) => {
+    const b = el("button", "", label);
+    if (i === 1 && qCount > 0) b.append(el("span", "tab-badge", `${qCount} [?]`));
+    b.title = `Klávesa ${i + 1}`;
+    b.onclick = () => show(i);
+    tabBar.append(b);
+  });
+  const copyBtn = el("button", "copy-btn", "Kopírovat");
+  copyBtn.title = "Zkopírovat text aktivní záložky";
+  copyBtn.onclick = () => copyText(tabs[activeTab][1] || "", copyBtn);
+  tabBar.append(copyBtn);
+  right.append(tabBar, textBox);
+  const pv = photoViewer(r);
+  const split = el("div", "split"); split.append(pv.viewer, right); d.append(split);
+  const savedTab = loadTab();
+  const initialTab = (savedTab !== null && Number.isInteger(savedTab) && savedTab >= 0 && savedTab < tabs.length && (tabs[savedTab][1] || !a.summary_cs))
+    ? savedTab
+    : (a.summary_cs ? 0 : 1);
+  show(initialTab, undefined, undefined, false);
+  activeControls = { show, rotate: pv.rotate };
+  const showQuote = (q, lineNo) => { show(1, q, lineNo, false); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
+
+  const facts = el("div", "facts");
+  const fact = (k, v, warn) => { const f = el("div", "fact" + (warn ? " warn" : "")); f.append(el("div", "k", k), el("div", "", v || "—")); facts.append(f); };
+  const date = e.document_date;
+  fact("Datum", date.as_written ? `${date.as_written} → ${date.normalized || "?"}${date.uncertain ? " (nejisté)" : ""}` : "", date.uncertain);
+  fact("Rozsah na stránce", a.continuity);
+  fact("Archivní razítko", a.visible_archival_data.archive_stamp);
+  fact("Signatura", a.visible_archival_data.call_number);
+  fact("Folio", a.visible_archival_data.folio);
+  fact("Forma", `${a.physical_features.document_form}, vlastnoruční podpis: ${a.physical_features.autograph_signature}, rukou: ${a.physical_features.hands_count || "nelze určit"}`);
+  if (a.physical_features.other_features) fact("Pečeť, marginálie, poznámky", a.physical_features.other_features);
+  const quality = a.photo_quality;
+  fact("Kvalita fotky", `${quality.readability}${quality.issues.length ? " – " + quality.issues.join(", ") : ""}${quality.note ? ". " + quality.note : ""}`, needsPhoto(r));
+  fact("Témata", e.topics.join(", "));
+  d.append(el("h3", "", "Údaje o listině"), facts);
+
+  // Značku [?] přidáme jen tam, kde ji text nemá už sám.
+  const u = (x) => (x.uncertain && !String(x.name_as_written ?? x.as_written).includes("[?]") ? " [?]" : "");
+  d.append(el("h3", "", "Osoby"), table(["v listině", "do rejstříku", "role", "titul / funkce", "citace"],
+    e.persons.map((p) => [p.name_as_written + u(p), p.name_normalized, p.role, p.title_or_function, p.quote]), 4, showQuote));
+  d.append(el("h3", "", "Místa"), table(["v listině", "dnes", "role", "citace"],
+    e.places.map((p) => [p.name_as_written + u(p), p.name_modern, p.role, p.quote]), 3, showQuote));
+  d.append(el("h3", "", "Instituce"), table(["v listině", "sjednoceně", "citace"],
+    e.organizations.map((o) => [o.name_as_written, o.name_normalized, o.quote]), 2, showQuote));
+  d.append(el("h3", "", "Zmíněná data"), table(["v listině", "ISO", "význam", "citace"],
+    e.dates_mentioned.map((x) => [x.as_written + u(x), x.normalized, x.meaning, x.quote]), 3, showQuote));
+  d.append(el("h3", "", "Částky"), table(["v listině", "hodnota", "měna", "význam", "citace"],
+    e.amounts.map((x) => [x.as_written + u(x), x.value, x.currency, x.meaning, x.quote]), 4, showQuote));
+  d.append(el("h3", "", "Vztahy"), table(["podmět", "vztah", "předmět", "citace"],
+    (e.relations || []).map((rel) => [
+      rel.subject,
+      rel.predicate + (rel.uncertain && !String(rel.predicate || "").includes("[?]") ? " [?]" : ""),
+      rel.object,
+      rel.quote,
+    ]), 3, showQuote));
+  d.append(el("h3", "", "Sporná místa"), table(["řádek", "Gemini", "Claude", "proč"],
+    a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), 2, showQuote, 0));
+
+  const cost = r.usage.reduce((sum, x) => sum + (x.cost_usd || 0), 0);
+  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, R otočit, 1–5 záložky`));
+}
+
+// ---------- Síť vztahů ----------
+const TYPE_LABELS = { person: "Osoba", place: "Místo", organization: "Instituce", document: "Listina" };
+const REL_LABELS = { semanticky: "sémantický vztah", pisatel_adresat: "pisatel → adresát", misto_vydani: "místo vydání", ko_vyskyt: "společný výskyt" };
+let graphInstance = null;
+let graphData = { nodes: [], edges: [], meta: {} };
+let graphSelection = null; // { kind: "node"|"edge", item }
+let mergeNodes = []; // [{ id, label, entity_type }]
+let mergeStatus = null; // { ok: bool, text: string }
+
+function buildLocalGraphFallback(params) {
+  const types = new Set(params.types);
+  const rels = new Set(params.relations);
+  const qFold = fold(params.query || "");
+  const predFold = fold(params.predicate || "");
+  const nodesMap = new Map();
+  const edgesMap = new Map();
+  const predicatesMap = new Map();
+
+  const addNode = (etype, label, raw, role, doc, quote) => {
+    const name = clean(label || raw);
+    const nf = fold(name);
+    if (!name || !nf || !types.has(etype)) return null;
+    const id = `${etype}:${nf}`;
+    let node = nodesMap.get(id);
+    if (!node) {
+      node = { id, label: name, entity_type: etype, normalized_folded: nf, doc_count: 0, mention_count: 0, roles: [], variants: [], documents: [], _seen: new Set() };
+      nodesMap.set(id, node);
+    }
+    node.mention_count += 1;
+    if (role && !node.roles.includes(role)) node.roles.push(role);
+    if (raw && !node.variants.includes(raw)) node.variants.push(raw);
+    if (!node.variants.includes(name)) node.variants.push(name);
+    if (!node._seen.has(doc.image)) {
+      node._seen.add(doc.image);
+      node.doc_count += 1;
+      node.documents.push({
+        image: doc.image,
+        doc_date_raw: doc.entities.document_date.as_written || "",
+        doc_date_iso: doc.entities.document_date.normalized || "",
+        language: doc.analysis.language || "",
+        document_type: doc.analysis.document_type || "",
+        summary_cs: doc.analysis.summary_cs || "",
+        role: role || "",
+        quote: quote || "",
+      });
+    }
+    return node;
+  };
+
+  const addEdge = (src, dst, rel, doc, quote, predicate = "", uncertain = false) => {
+    const predClean = clean(predicate);
+    const pf = fold(predClean);
+    if (predClean && !predicatesMap.has(pf)) predicatesMap.set(pf, predClean);
+    if (!src || !dst || !rels.has(rel)) return;
+    const relLabel = predClean || REL_LABELS[rel] || rel;
+    if (predFold && !fold(relLabel).includes(predFold)) return;
+    const ekey = pf ? `${src.id}|${rel}:${pf}|${dst.id}` : `${src.id}|${rel}|${dst.id}`;
+    let edge = edgesMap.get(ekey);
+    if (!edge) {
+      edge = {
+        id: ekey, source: src.id, target: dst.id,
+        source_label: src.label, target_label: dst.label,
+        source_type: src.entity_type, target_type: dst.entity_type,
+        relation: rel, predicate: predClean, relation_label: relLabel,
+        directed: rel !== "ko_vyskyt", uncertain: Boolean(uncertain),
+        weight: 0, documents: [], _seen: new Map(),
+      };
+      edgesMap.set(ekey, edge);
+    } else if (uncertain) {
+      edge.uncertain = true;
+    }
+    if (!edge._seen.has(doc.image)) {
+      const entry = {
+        image: doc.image,
+        doc_date_raw: doc.entities.document_date.as_written || "",
+        doc_date_iso: doc.entities.document_date.normalized || "",
+        language: doc.analysis.language || "",
+        document_type: doc.analysis.document_type || "",
+        summary_cs: doc.analysis.summary_cs || "",
+        predicate: predClean,
+        quote: quote || "",
+        uncertain: Boolean(uncertain),
+      };
+      edge._seen.set(doc.image, entry);
+      edge.weight += 1;
+      edge.documents.push(entry);
+    } else if (quote) {
+      const prev = edge._seen.get(doc.image);
+      if (prev && !prev.quote.includes(quote)) prev.quote = [prev.quote, quote].filter(Boolean).join(" | ");
+    }
+  };
+
+  const defaultRoles = { person: "zmíněný", place: "zmíněné", organization: "zmíněná" };
+
+  records.forEach((doc) => {
+    const docY = Number((doc.entities.document_date.normalized || "").slice(0, 4)) || null;
+    if (params.lang && doc.analysis.language !== params.lang) return;
+    if (params.year_from != null && (!docY || docY < params.year_from)) return;
+    if (params.year_to != null && (!docY || docY > params.year_to)) return;
+
+    const e = doc.entities;
+    const docNodes = new Map();
+    const docLookup = new Map();
+    const registerLookup = (etype, norm, raw) => {
+      const c = clean(norm || raw);
+      if (!c) return;
+      [norm, raw, c].forEach((v) => { const vf = fold(v); if (vf) docLookup.set(`${etype}:${vf}`, c); });
+    };
+    const writers = [];
+    const recipients = [];
+    const poi = e.place_of_issue || {};
+    registerLookup("place", poi.name_modern, poi.name_as_written);
+    const poiNode = addNode("place", poi.name_modern || poi.name_as_written, poi.name_as_written, "místo vydání", doc, poi.quote);
+    if (poiNode) docNodes.set(poiNode.id, { node: poiNode, quote: poi.quote || "" });
+    (e.places || []).forEach((p) => {
+      registerLookup("place", p.name_modern, p.name_as_written);
+      const n = addNode("place", p.name_modern || p.name_as_written, p.name_as_written, p.role || "zmíněné", doc, p.quote);
+      if (n && !docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: p.quote || "" });
+    });
+    (e.persons || []).forEach((p) => {
+      registerLookup("person", p.name_normalized, p.name_as_written);
+      const n = addNode("person", p.name_normalized || p.name_as_written, p.name_as_written, p.role || "zmíněný", doc, p.quote);
+      if (!n) return;
+      if (!docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: p.quote || "" });
+      if (p.role === "pisatel") writers.push({ node: n, quote: p.quote || "" });
+      if (p.role === "adresát") recipients.push({ node: n, quote: p.quote || "" });
+    });
+    (e.organizations || []).forEach((o) => {
+      registerLookup("organization", o.name_normalized, o.name_as_written);
+      const n = addNode("organization", o.name_normalized || o.name_as_written, o.name_as_written, "zmíněná", doc, o.quote);
+      if (n && !docNodes.has(n.id)) docNodes.set(n.id, { node: n, quote: o.quote || "" });
+    });
+
+    const directPairs = new Set();
+    (e.relations || []).forEach((rel) => {
+      const st = clean(rel.subject_type), tt = clean(rel.object_type), pred = clean(rel.predicate);
+      if (!st || !tt || !pred || !clean(rel.subject) || !clean(rel.object)) return;
+      const sCanon = docLookup.get(`${st}:${fold(rel.subject)}`) || clean(rel.subject);
+      const tCanon = docLookup.get(`${tt}:${fold(rel.object)}`) || clean(rel.object);
+      if (st === tt && fold(sCanon) === fold(tCanon)) return;
+      const sNode = nodesMap.get(`${st}:${fold(sCanon)}`) || addNode(st, sCanon, rel.subject, defaultRoles[st] || "", doc, rel.quote);
+      const tNode = nodesMap.get(`${tt}:${fold(tCanon)}`) || addNode(tt, tCanon, rel.object, defaultRoles[tt] || "", doc, rel.quote);
+      addEdge(sNode, tNode, "semanticky", doc, rel.quote || "", pred, Boolean(rel.uncertain));
+      if (sNode && tNode) directPairs.add([sNode.id, tNode.id].sort().join("|"));
+    });
+
+    writers.forEach((w) => {
+      recipients.forEach((rec) => {
+        if (w.node.id === rec.node.id) return;
+        addEdge(w.node, rec.node, "pisatel_adresat", doc, [w.quote, rec.quote].filter(Boolean).join(" | "));
+        directPairs.add([w.node.id, rec.node.id].sort().join("|"));
+      });
+      if (poiNode) {
+        addEdge(w.node, poiNode, "misto_vydani", doc, [w.quote, poi.quote].filter(Boolean).join(" | "));
+        directPairs.add([w.node.id, poiNode.id].sort().join("|"));
+      }
+    });
+    const list = [...docNodes.values()];
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i], b = list[j];
+        const pairKey = [a.node.id, b.node.id].sort().join("|");
+        if (directPairs.has(pairKey)) continue;
+        const [s, t] = a.node.id <= b.node.id ? [a, b] : [b, a];
+        addEdge(s.node, t.node, "ko_vyskyt", doc, [s.quote, t.quote].filter(Boolean).join(" | "));
+      }
+    }
+  });
+
+  let edges = [...edgesMap.values()];
+  let nodes = [...nodesMap.values()];
+  if (qFold) {
+    const matched = new Set(nodes.filter((n) => fold(n.label).includes(qFold) || n.variants.some((v) => fold(v).includes(qFold))).map((n) => n.id));
+    const keep = new Set(matched);
+    edges.forEach((e) => { if (matched.has(e.source) || matched.has(e.target)) { keep.add(e.source); keep.add(e.target); } });
+    edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
+    if (predFold) {
+      const edgeNodes = new Set();
+      edges.forEach((e) => { edgeNodes.add(e.source); edgeNodes.add(e.target); });
+      nodes = nodes.filter((n) => keep.has(n.id) && edgeNodes.has(n.id));
+    } else {
+      nodes = nodes.filter((n) => keep.has(n.id));
+    }
+  } else if (predFold) {
+    const edgeNodes = new Set();
+    edges.forEach((e) => { edgeNodes.add(e.source); edgeNodes.add(e.target); });
+    nodes = nodes.filter((n) => edgeNodes.has(n.id));
+  }
+  const predicates = [...predicatesMap.values()].sort((a, b) => fold(a).localeCompare(fold(b)));
+  return { nodes, edges, meta: { languages: [...new Set(records.map((r) => r.analysis.language).filter(Boolean))].sort(), predicates, aliases_count: 0 } };
+}
+
+function initGraphView() {
+  fillSelect("g-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadGraph);
+  $("g-predicate").onchange = loadGraph;
+  ["g-q", "g-year-from", "g-year-to"].forEach((id) => {
+    $(id).oninput = () => { clearTimeout(initGraphView._t); initGraphView._t = setTimeout(loadGraph, 180); };
+  });
+  document.querySelectorAll(".g-type, .g-rel").forEach((chk) => { chk.onchange = loadGraph; });
+  $("g-zoom-in").onclick = () => graphInstance && graphInstance.zoomBy(1.25);
+  $("g-zoom-out").onclick = () => graphInstance && graphInstance.zoomBy(1 / 1.25);
+  $("g-fit").onclick = () => graphInstance && graphInstance.fitView();
+
+  graphInstance = new window.ArchivGraph($("graph-canvas-wrap"), {
+    onSelectNode: (node) => { graphSelection = { kind: "node", item: node }; renderGraphPanel(); },
+    onSelectEdge: (edge) => { graphSelection = { kind: "edge", item: edge }; renderGraphPanel(); },
+    onToggleMerge: (node) => toggleMergeNode(node),
+    onClearSelection: () => { graphSelection = null; renderGraphPanel(); },
+  });
+}
+
+function toggleMergeNode(node) {
+  if (!node || !["person", "place", "organization"].includes(node.entity_type)) return;
+  const idx = mergeNodes.findIndex((n) => n.id === node.id);
+  if (idx >= 0) {
+    mergeNodes.splice(idx, 1);
+    mergeStatus = null;
+  } else {
+    if (mergeNodes.length && mergeNodes[0].entity_type !== node.entity_type) {
+      mergeStatus = { ok: false, text: "Sloučit lze jen uzly stejného typu (např. dvě osoby)." };
+      renderGraphPanel();
+      return;
+    }
+    mergeNodes.push({ id: node.id, label: node.label, entity_type: node.entity_type });
+    mergeStatus = null;
+  }
+  if (graphInstance) graphInstance.setMergeHighlight(mergeNodes.map((n) => n.id));
+  renderGraphPanel();
+}
+
+async function loadGraph() {
+  if (!graphInstance) initGraphView();
+  const types = [...document.querySelectorAll(".g-type:checked")].map((c) => c.value);
+  const relations = [...document.querySelectorAll(".g-rel:checked")].map((c) => c.value);
+  const yearFrom = $("g-year-from").value.trim();
+  const yearTo = $("g-year-to").value.trim();
+  const selectedPred = $("g-predicate").value;
+  const params = {
+    query: $("g-q").value.trim(),
+    lang: $("g-lang").value,
+    year_from: yearFrom ? Number(yearFrom) : null,
+    year_to: yearTo ? Number(yearTo) : null,
+    types: types.length ? types : ["person"],
+    relations: relations.length ? relations : ["semanticky", "pisatel_adresat"],
+    predicate: selectedPred,
+  };
+
+  if (IS_WEB) {
+    try {
+      const qs = new URLSearchParams();
+      if (params.query) qs.set("q", params.query);
+      if (params.lang) qs.set("lang", params.lang);
+      if (params.year_from != null) qs.set("year_from", String(params.year_from));
+      if (params.year_to != null) qs.set("year_to", String(params.year_to));
+      if (params.predicate) qs.set("predicate", params.predicate);
+      qs.set("types", params.types.join(","));
+      qs.set("relations", params.relations.join(","));
+      const res = await apiFetch(`/api/graph?${qs.toString()}`);
+      if (!res.ok) throw new Error("graph api error");
+      graphData = await res.json();
+    } catch {
+      graphData = buildLocalGraphFallback(params);
+    }
+  } else {
+    graphData = buildLocalGraphFallback(params);
+  }
+
+  const predSelect = $("g-predicate");
+  const availPreds = graphData.meta?.predicates || [];
+  predSelect.replaceChildren(new Option("Predikát: vše", ""));
+  const seenPredVals = new Set();
+  availPreds.forEach((p) => { seenPredVals.add(p); predSelect.append(new Option(p, p)); });
+  if (selectedPred && !seenPredVals.has(selectedPred)) predSelect.append(new Option(selectedPred, selectedPred));
+  predSelect.value = selectedPred;
+
+  $("g-stats").textContent = `${graphData.nodes.length} uzlů · ${graphData.edges.length} hran` +
+    (graphData.meta?.aliases_count ? ` · ${graphData.meta.aliases_count} aliasů` : "");
+  graphInstance.setData(graphData);
+  graphInstance.setMergeHighlight(mergeNodes.map((n) => n.id));
+
+  if (graphSelection?.kind === "node") {
+    const found = graphData.nodes.find((n) => n.id === graphSelection.item.id);
+    graphSelection = found ? { kind: "node", item: found } : null;
+  } else if (graphSelection?.kind === "edge") {
+    const found = graphData.edges.find((e) => e.id === graphSelection.item.id);
+    graphSelection = found ? { kind: "edge", item: found } : null;
+  }
+  renderGraphPanel();
+}
+
+function renderMergeBox(panel) {
+  if (!mergeNodes.length && !mergeStatus) return;
+  const card = el("div", "panel-card merge");
+  card.append(el("h4", "", AUTH_CONFIG.demo ? "Sloučit duplicitní uzly (jen v paměti relace)" : "Sloučit duplicitní uzly (aliasy.json)"));
+  if (AUTH_CONFIG.demo) {
+    card.append(el("div", "none", "Demo režim: úpravy aliasů se neukládají na disk."));
+  }
+  if (!mergeNodes.length) {
+    if (mergeStatus) card.append(el("div", mergeStatus.ok ? "msg-ok" : "msg-err", mergeStatus.text));
+    panel.append(card);
+    return;
+  }
+  const pills = el("div", "pill-list");
+  mergeNodes.forEach((mn) => {
+    const p = el("button", "pill", `${mn.label} ×`);
+    p.type = "button";
+    p.title = "Odebrat z výběru ke sloučení";
+    p.onclick = () => toggleMergeNode(mn);
+    pills.append(p);
+  });
+  card.append(pills);
+
+  const row = el("div", "");
+  row.style.marginTop = "10px";
+  row.style.display = "flex";
+  row.style.gap = "6px";
+  const targetInput = el("input");
+  targetInput.type = "text";
+  targetInput.placeholder = "Sjednocený cílový název…";
+  targetInput.value = mergeNodes[0].label;
+  targetInput.style.flex = "1 1 auto";
+  const mergeBtn = el("button", "primary small", "Sloučit");
+  mergeBtn.type = "button";
+  mergeBtn.onclick = async () => {
+    const target = clean(targetInput.value);
+    if (!target) {
+      mergeStatus = { ok: false, text: "Zadejte cílový název." };
+      renderGraphPanel();
+      return;
+    }
+    const sources = mergeNodes.map((n) => n.label).filter((lbl) => fold(lbl) !== fold(target));
+    if (!sources.length) {
+      mergeStatus = { ok: false, text: "Vyberte alespoň jeden další uzel nebo změňte cílový název." };
+      renderGraphPanel();
+      return;
+    }
+    if (!IS_WEB) {
+      mergeStatus = { ok: false, text: "Uložení do aliasy.json vyžaduje spuštění přes python prohlizec.py --web." };
+      renderGraphPanel();
+      return;
+    }
+    try {
+      const entityType = mergeNodes[0].entity_type;
+      const res = await apiFetch("/api/alias", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity_type: entityType, sources, target }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Chyba při ukládání aliasu.");
+      mergeNodes = [];
+      mergeStatus = { ok: true, text: `Sloučeno do „${data.target}“ (${data.added.join(", ")}).` };
+      await loadGraph();
+      const targetNode = graphData.nodes.find((n) => n.id === `${entityType}:${fold(data.target)}`);
+      if (targetNode) {
+        graphInstance.selectNode(targetNode.id);
+        graphSelection = { kind: "node", item: targetNode };
+        renderGraphPanel();
+      }
+      if (timelineLoaded) loadTimeline();
+    } catch (err) {
+      mergeStatus = { ok: false, text: err.message };
+      renderGraphPanel();
+    }
+  };
+  row.append(targetInput, mergeBtn);
+  card.append(row);
+  if (mergeStatus) card.append(el("div", mergeStatus.ok ? "msg-ok" : "msg-err", mergeStatus.text));
+  panel.append(card);
+}
+
+function renderGraphPanel() {
+  const panel = $("graph-panel");
+  panel.replaceChildren();
+  renderMergeBox(panel);
+
+  if (!graphSelection) {
+    const intro = el("div", "panel-card");
+    intro.append(el("h4", "", "Inspektor sítě vztahů"));
+    intro.append(el("div", "none", "Klikněte na uzel pro zvýraznění sousedů nebo na hranu pro zobrazení konkrétních listin s citací."));
+    panel.append(intro);
+
+    if (graphData.nodes.length) {
+      panel.append(el("h3", "", "Nejvýznamnější uzly"));
+      const list = el("div", "pill-list");
+      graphData.nodes.slice(0, 20).forEach((node) => {
+        const btn = el("button", "pill", `${node.label} (${node.doc_count})`);
+        btn.type = "button";
+        btn.onclick = () => {
+          graphInstance.selectNode(node.id);
+          graphSelection = { kind: "node", item: node };
+          renderGraphPanel();
+        };
+        list.append(btn);
+      });
+      panel.append(list);
+    }
+    return;
+  }
+
+  if (graphSelection.kind === "node") {
+    const node = graphSelection.item;
+    const head = el("div", "");
+    head.append(el("span", `badge ${node.entity_type}`, TYPE_LABELS[node.entity_type] || node.entity_type));
+    const h = el("h3", "", node.label);
+    h.style.marginTop = "8px";
+    head.append(h);
+    head.append(el("div", "sub", `${node.doc_count} listin · ${node.mention_count} výskytů` + (node.roles.length ? ` · role: ${node.roles.join(", ")}` : "")));
+    if (node.variants && node.variants.length) {
+      head.append(el("div", "none", `Varianty v listinách: ${node.variants.join("; ")}`));
+    }
+
+    const actions = el("div", "");
+    actions.style.margin = "10px 0 14px";
+    const inMerge = mergeNodes.some((m) => m.id === node.id);
+    const mergePick = el("button", "small", inMerge ? "Odebrat z výběru ke sloučení" : "Vybrat ke sloučení (alias)");
+    mergePick.type = "button";
+    mergePick.onclick = () => toggleMergeNode(node);
+    actions.append(mergePick);
+    head.append(actions);
+    panel.append(head);
+
+    // Přímé a sémantické vztahy uzlu
+    const directEdges = graphData.edges.filter(
+      (e) => e.relation !== "ko_vyskyt" && (e.source === node.id || e.target === node.id)
+    );
+    if (directEdges.length) {
+      panel.append(el("h3", "", `Vztahy (${directEdges.length})`));
+      directEdges.forEach((e) => {
+        const box = el("div", "doc-ref");
+        box.style.cursor = "pointer";
+        const other = e.source === node.id ? `→ ${e.relation_label} → ${e.target_label}` : `← ${e.relation_label} ← ${e.source_label}`;
+        box.append(el("div", "", other + (e.uncertain ? " [?]" : "")));
+        const q = e.documents?.[0]?.quote;
+        if (q) box.append(el("div", "q", `„${q}“`));
+        box.onclick = () => {
+          graphInstance.selectEdge(e.id);
+          graphSelection = { kind: "edge", item: e };
+          renderGraphPanel();
+        };
+        panel.append(box);
+      });
+    }
+
+    // Sousedé
+    const neighborIds = new Set();
+    graphData.edges.forEach((e) => {
+      if (e.source === node.id) neighborIds.add(e.target);
+      else if (e.target === node.id) neighborIds.add(e.source);
+    });
+    if (neighborIds.size) {
+      panel.append(el("h3", "", `Propojené uzly (${neighborIds.size})`));
+      const nList = el("div", "pill-list");
+      [...neighborIds].forEach((nid) => {
+        const nb = graphData.nodes.find((n) => n.id === nid);
+        if (!nb) return;
+        const b = el("button", "pill", nb.label);
+        b.type = "button";
+        b.onclick = () => {
+          graphInstance.selectNode(nb.id);
+          graphSelection = { kind: "node", item: nb };
+          renderGraphPanel();
+        };
+        nList.append(b);
+      });
+      panel.append(nList);
+    }
+
+    panel.append(el("h3", "", `Listiny (${node.documents.length})`));
+    node.documents.forEach((doc) => {
+      const box = el("div", "doc-ref");
+      box.append(el("div", "meta", `${doc.doc_date_raw || doc.doc_date_iso || "bez data"} · ${doc.document_type} · ${doc.image}`));
+      if (doc.quote) box.append(el("div", "q", `„${doc.quote}“`));
+      if (doc.summary_cs) box.append(el("div", "", doc.summary_cs));
+      const openBtn = el("button", "small", "Otevřít listinu s fotkou →");
+      openBtn.type = "button";
+      openBtn.style.marginTop = "6px";
+      openBtn.onclick = () => openDocumentFromOtherView(doc.image, doc.quote);
+      box.append(openBtn);
+      panel.append(box);
+    });
+    return;
+  }
+
+  // Vybraná hrana
+  const edge = graphSelection.item;
+  const edgeBadges = el("div", "badges");
+  edgeBadges.append(
+    el("span", edge.relation === "semanticky" ? "badge semanticky" : "badge", REL_LABELS[edge.relation] || edge.relation_label)
+  );
+  if (edge.uncertain) edgeBadges.append(el("span", "badge warn", "nejisté [?]"));
+  panel.append(edgeBadges);
+  const eh = el("h3", "", `${edge.source_label} ${edge.directed ? "→" : "—"} ${edge.target_label}`);
+  eh.style.marginTop = "8px";
+  panel.append(eh);
+  if (edge.predicate) {
+    const predLine = el("div", "");
+    predLine.style.fontWeight = "600";
+    predLine.style.color = "#7a3e65";
+    predLine.style.marginBottom = "4px";
+    predLine.textContent = `Vztah: „${edge.predicate}“`;
+    panel.append(predLine);
+  }
+  panel.append(el("div", "sub", `Výskyt na ${edge.weight} listinách`));
+
+  edge.documents.forEach((doc) => {
+    const box = el("div", "doc-ref");
+    box.append(el("div", "meta", `${doc.doc_date_raw || doc.doc_date_iso || "bez data"} · ${doc.document_type} · ${doc.image}`));
+    if (doc.quote) {
+      const qEl = el("div", "q", `„${doc.quote}“`);
+      qEl.style.cursor = "pointer";
+      qEl.title = "Ukázat citaci v přepisu";
+      qEl.onclick = () => openDocumentFromOtherView(doc.image, doc.quote.split(" | ")[0]);
+      box.append(qEl);
+    }
+    if (doc.summary_cs) box.append(el("div", "", doc.summary_cs));
+    const openBtn = el("button", "small", "Otevřít listinu s fotkou →");
+    openBtn.type = "button";
+    openBtn.style.marginTop = "6px";
+    openBtn.onclick = () => openDocumentFromOtherView(doc.image, doc.quote ? doc.quote.split(" | ")[0] : undefined);
+    box.append(openBtn);
+    panel.append(box);
+  });
+}
+
+// ---------- Časová osa & částky ----------
+let timelineData = { events: [], by_year: [], amounts: [], summary: { by_currency: [], by_person: [], by_place: [] }, meta: {} };
+let timelineLoaded = false;
+let activeSummaryTab = "by_currency";
+
+function buildLocalTimelineFallback(params) {
+  const events = [];
+  const yearMap = new Map();
+  const amounts = [];
+  const currAcc = new Map();
+  const personAcc = new Map();
+  const placeAcc = new Map();
+
+  records.forEach((r) => {
+    if (params.lang && r.analysis.language !== params.lang) return;
+    const docDate = r.entities.document_date || {};
+    const docIso = docDate.normalized || "";
+    const docYear = Number(docIso.slice(0, 4)) || null;
+    const poi = r.entities.place_of_issue?.name_modern || r.entities.place_of_issue?.name_as_written || "";
+    const persons = (r.entities.persons || []).map((p) => ({ name: p.name_normalized || p.name_as_written, role: p.role }));
+
+    const pushDate = (kind, d) => {
+      if (!d || (!d.as_written && !d.normalized)) return;
+      const y = Number((d.normalized || "").slice(0, 4)) || docYear;
+      if (params.year_from != null && (!y || y < params.year_from)) return;
+      if (params.year_to != null && (!y || y > params.year_to)) return;
+      if (y) {
+        const bucket = yearMap.get(y) || { year: y, document_dates: 0, mentioned_dates: 0, total: 0 };
+        if (kind === "document_date") bucket.document_dates += 1;
+        else bucket.mentioned_dates += 1;
+        bucket.total += 1;
+        yearMap.set(y, bucket);
+      }
+      events.push({
+        kind, as_written: d.as_written || "", normalized: d.normalized || "", year: y,
+        meaning: d.meaning || "", quote: d.quote || "", uncertain: Boolean(d.uncertain),
+        image: r.image, document_type: r.analysis.document_type || "", language: r.analysis.language || "",
+        doc_date_iso: docIso, place_of_issue: poi, summary_cs: r.analysis.summary_cs || "", persons,
+      });
+    };
+
+    pushDate("document_date", docDate);
+    (r.entities.dates_mentioned || []).forEach((dm) => pushDate("mentioned", dm));
+
+    (r.entities.amounts || []).forEach((am) => {
+      if (params.year_from != null && (!docYear || docYear < params.year_from)) return;
+      if (params.year_to != null && (!docYear || docYear > params.year_to)) return;
+      if (params.currency && fold(am.currency) !== fold(params.currency)) return;
+      const cLabel = am.currency || "(neuvedeno)";
+      const val = am.value != null ? Number(am.value) : null;
+      amounts.push({
+        as_written: am.as_written || "", value: val, currency: am.currency || "",
+        meaning: am.meaning || "", quote: am.quote || "", uncertain: Boolean(am.uncertain),
+        image: r.image, document_type: r.analysis.document_type || "", language: r.analysis.language || "",
+        doc_date_raw: docDate.as_written || "", doc_date_iso: docIso, doc_year: docYear,
+        place_of_issue: poi, persons,
+      });
+      const addSum = (map, key, extra) => {
+        const b = map.get(key) || { ...extra, count: 0, total_value: 0, has: false, docs: new Set() };
+        b.count += 1; b.docs.add(r.image);
+        if (val != null) { b.total_value += val; b.has = true; }
+        map.set(key, b);
+      };
+      addSum(currAcc, cLabel, { currency: cLabel });
+      const pNames = [...new Set(persons.map((p) => p.name).filter(Boolean))];
+      (pNames.length ? pNames : ["(neuvedeno)"]).forEach((pn) => addSum(personAcc, `${pn}||${cLabel}`, { person: pn, currency: cLabel }));
+      const plName = poi || (r.entities.places?.[0]?.name_modern || r.entities.places?.[0]?.name_as_written) || "(neuvedeno)";
+      addSum(placeAcc, `${plName}||${cLabel}`, { place: plName, currency: cLabel });
+    });
+  });
+
+  events.sort((a, b) => (a.normalized || "9999").localeCompare(b.normalized || "9999"));
+  amounts.sort((a, b) => (a.doc_date_iso || "9999").localeCompare(b.doc_date_iso || "9999"));
+  const finalize = (map) => [...map.values()].map((v) => ({ ...v, total_value: v.has ? Math.round(v.total_value * 100) / 100 : null, docs: v.docs.size }))
+    .sort((a, b) => (b.total_value || 0) - (a.total_value || 0));
+  return {
+    events,
+    by_year: [...yearMap.values()].sort((a, b) => a.year - b.year),
+    amounts,
+    summary: { by_currency: finalize(currAcc), by_person: finalize(personAcc), by_place: finalize(placeAcc) },
+    meta: { currencies: [...new Set(records.flatMap((r) => (r.entities.amounts || []).map((a) => a.currency).filter(Boolean)))].sort() },
+  };
+}
+
+function initTimelineView() {
+  fillSelect("t-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadTimeline);
+  fillSelect("t-currency", "Měna: vše", records.flatMap((r) => (r.entities.amounts || []).map((a) => a.currency)), loadTimeline);
+  ["t-year-from", "t-year-to"].forEach((id) => {
+    $(id).oninput = () => { clearTimeout(initTimelineView._t); initTimelineView._t = setTimeout(loadTimeline, 180); };
+  });
+  $("t-kind").onchange = renderTimeline;
+  $("t-reset").onclick = () => {
+    $("t-lang").value = ""; $("t-year-from").value = ""; $("t-year-to").value = "";
+    $("t-currency").value = ""; $("t-kind").value = "";
+    loadTimeline();
+  };
+  document.querySelectorAll(".summary-tabs button").forEach((btn) => {
+    btn.onclick = () => {
+      activeSummaryTab = btn.dataset.sum;
+      document.querySelectorAll(".summary-tabs button").forEach((b) => b.classList.toggle("on", b === btn));
+      renderTimelineSummary();
+    };
+  });
+}
+
+async function loadTimeline() {
+  if (!timelineLoaded) { initTimelineView(); timelineLoaded = true; }
+  const yearFrom = $("t-year-from").value.trim();
+  const yearTo = $("t-year-to").value.trim();
+  const params = {
+    lang: $("t-lang").value,
+    year_from: yearFrom ? Number(yearFrom) : null,
+    year_to: yearTo ? Number(yearTo) : null,
+    currency: $("t-currency").value,
+  };
+  if (IS_WEB) {
+    try {
+      const qs = new URLSearchParams();
+      if (params.lang) qs.set("lang", params.lang);
+      if (params.year_from != null) qs.set("year_from", String(params.year_from));
+      if (params.year_to != null) qs.set("year_to", String(params.year_to));
+      if (params.currency) qs.set("currency", params.currency);
+      const res = await apiFetch(`/api/timeline?${qs.toString()}`);
+      if (!res.ok) throw new Error("timeline api error");
+      timelineData = await res.json();
+    } catch {
+      timelineData = buildLocalTimelineFallback(params);
+    }
+  } else {
+    timelineData = buildLocalTimelineFallback(params);
+  }
+  renderTimeline();
+}
+
+function renderTimelineChart() {
+  const box = $("t-chart");
+  box.replaceChildren();
+  const byYear = timelineData.by_year || [];
+  if (!byYear.length) {
+    box.append(el("div", "none", "Žádná datovaná data k zobrazení."));
+    return;
+  }
+  const maxVal = Math.max(1, ...byYear.map((b) => b.total));
+  const barW = Math.max(24, Math.min(54, Math.floor(860 / byYear.length) - 8));
+  const gap = 8;
+  const padL = 28, padB = 26, padT = 18;
+  const chartH = 120;
+  const width = Math.max(360, padL + byYear.length * (barW + gap) + 20);
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(chartH + padB + padT));
+
+  byYear.forEach((b, idx) => {
+    const x = padL + idx * (barW + gap);
+    const totalH = Math.round((b.total / maxVal) * chartH);
+    const docH = Math.round((b.document_dates / maxVal) * chartH);
+    const mentH = Math.max(0, totalH - docH);
+
+    const g = document.createElementNS(svgNS, "g");
+    g.style.cursor = "pointer";
+    g.onclick = () => {
+      $("t-year-from").value = String(b.year);
+      $("t-year-to").value = String(b.year);
+      loadTimeline();
+    };
+    const titleEl = document.createElementNS(svgNS, "title");
+    titleEl.textContent = `${b.year}: ${b.document_dates} dat vydání, ${b.mentioned_dates} zmíněných dat`;
+    g.append(titleEl);
+
+    if (docH > 0) {
+      const r1 = document.createElementNS(svgNS, "rect");
+      r1.setAttribute("x", String(x)); r1.setAttribute("y", String(padT + chartH - docH));
+      r1.setAttribute("width", String(barW)); r1.setAttribute("height", String(docH));
+      r1.setAttribute("fill", "#8a5a2b"); r1.setAttribute("rx", "3");
+      g.append(r1);
+    }
+    if (mentH > 0) {
+      const r2 = document.createElementNS(svgNS, "rect");
+      r2.setAttribute("x", String(x)); r2.setAttribute("y", String(padT + chartH - totalH));
+      r2.setAttribute("width", String(barW)); r2.setAttribute("height", String(mentH));
+      r2.setAttribute("fill", "#d4b48c"); r2.setAttribute("rx", "3");
+      g.append(r2);
+    }
+    const valTxt = document.createElementNS(svgNS, "text");
+    valTxt.setAttribute("x", String(x + barW / 2)); valTxt.setAttribute("y", String(padT + chartH - totalH - 4));
+    valTxt.setAttribute("text-anchor", "middle"); valTxt.setAttribute("font-size", "11");
+    valTxt.setAttribute("fill", "#7a7066"); valTxt.textContent = String(b.total);
+    g.append(valTxt);
+
+    const yrTxt = document.createElementNS(svgNS, "text");
+    yrTxt.setAttribute("x", String(x + barW / 2)); yrTxt.setAttribute("y", String(padT + chartH + 16));
+    yrTxt.setAttribute("text-anchor", "middle"); yrTxt.setAttribute("font-size", "11.5");
+    yrTxt.setAttribute("fill", "#2b2620"); yrTxt.textContent = String(b.year);
+    g.append(yrTxt);
+
+    svg.append(g);
+  });
+  box.append(svg);
+}
+
+function renderTimelineSummary() {
+  const box = $("t-summary");
+  box.replaceChildren();
+  const sum = timelineData.summary || {};
+  const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString("cs-CZ"));
+  if (activeSummaryTab === "by_currency") {
+    const rows = (sum.by_currency || []).map((r) => [r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  } else if (activeSummaryTab === "by_person") {
+    const rows = (sum.by_person || []).map((r) => [r.person, r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Osoba", "Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  } else {
+    const rows = (sum.by_place || []).map((r) => [r.place, r.currency, fmt(r.total_value), r.count, r.docs]);
+    box.append(table(["Místo", "Měna", "Součet hodnot", "Počet zmínek", "Počet listin"], rows));
+  }
+}
+
+function renderTimeline() {
+  const kindFilter = $("t-kind").value;
+  const events = (timelineData.events || []).filter((e) => !kindFilter || e.kind === kindFilter);
+  const amounts = timelineData.amounts || [];
+  $("t-stats").textContent = `${events.length} dat · ${amounts.length} částek`;
+
+  renderTimelineChart();
+
+  const evBox = $("t-events");
+  evBox.replaceChildren();
+  const evRows = events.map((e) => [
+    e.normalized || "—",
+    e.as_written || "—",
+    e.kind === "document_date" ? "datum vydání" : "zmíněné",
+    e.meaning || "—",
+    `${e.document_type || e.image} (${e.image})`,
+    e.quote || e.image,
+  ]);
+  const evTbl = table(["ISO datum", "V listině", "Typ", "Význam", "Listina", "Citace (otevřít)"], evRows, 5, (_q, _ln, rowIdx) => {
+    const ev = events[rowIdx];
+    if (ev) openDocumentFromOtherView(ev.image, ev.quote || undefined);
+  });
+  evBox.append(evTbl);
+
+  renderTimelineSummary();
+
+  const amBox = $("t-amounts");
+  amBox.replaceChildren();
+  const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString("cs-CZ"));
+  const amRows = amounts.map((a) => [
+    a.doc_date_iso || "—",
+    a.as_written || "—",
+    fmt(a.value),
+    a.currency || "—",
+    a.meaning || "—",
+    `${a.place_of_issue || "—"} · ${a.image}`,
+    a.quote || a.image,
+  ]);
+  const amTbl = table(["Datum listiny", "V listině", "Hodnota", "Měna", "Význam", "Místo & soubor", "Citace (otevřít)"], amRows, 6, (_q, _ln, rowIdx) => {
+    const am = amounts[rowIdx];
+    if (am) openDocumentFromOtherView(am.image, am.quote || undefined);
+  });
+  amBox.append(amTbl);
+}
+
+// ---------- Zeptej se archivu (RAG) ----------
+let askInitialized = false;
+const askHistory = [];
+
+function initAskView() {
+  if (askInitialized) return;
+  askInitialized = true;
+  fillSelect("a-lang", "Jazyk: vše", records.map((r) => r.analysis.language));
+  if (!IS_WEB) {
+    $("a-status").textContent = "Dotazování na AI vyžaduje lokální server: python prohlizec.py --web";
+  } else if (AUTH_CONFIG.demo) {
+    const limitNote = AUTH_CONFIG.ask_limit > 0 ? ` · limit ${AUTH_CONFIG.ask_limit}/den` : "";
+    $("a-status").textContent = `Veřejné demo: předpočítané odpovědi + FTS5${limitNote}`;
+  }
+  const demoBox = $("demo-questions");
+  if (demoBox) {
+    demoBox.replaceChildren();
+    const qs = Array.isArray(AUTH_CONFIG.demo_questions) ? AUTH_CONFIG.demo_questions : [];
+    if (AUTH_CONFIG.demo && qs.length) {
+      demoBox.classList.remove("hidden");
+      demoBox.append(el("span", "demo-questions-label", "Ukázkové dotazy:"));
+      qs.forEach((qText) => {
+        const chip = el("button", "pill", qText);
+        chip.type = "button";
+        chip.onclick = () => {
+          $("a-question").value = qText;
+          $("ask-form").requestSubmit();
+        };
+        demoBox.append(chip);
+      });
+    } else {
+      demoBox.classList.add("hidden");
+    }
+  }
+  $("ask-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $("a-question").value.trim();
+    if (!q) return;
+    if (!IS_WEB) {
+      $("a-status").textContent = "Pro dotazování spusťte prohlížeč přes: python prohlizec.py --web";
+      return;
+    }
+    const btn = $("a-submit");
+    btn.disabled = true;
+    $("a-status").textContent = "Vyhledávám v korpusu a připravuji odpověď…";
+    try {
+      const payload = {
+        question: q,
+        lang: $("a-lang").value,
+        year_from: $("a-year-from").value.trim() ? Number($("a-year-from").value.trim()) : null,
+        year_to: $("a-year-to").value.trim() ? Number($("a-year-to").value.trim()) : null,
+      };
+      const res = await apiFetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Dotaz selhal.");
+      askHistory.unshift(data);
+      const limitInfo = data.daily_limit && data.daily_limit.limit > 0
+        ? ` · zbývá ${data.daily_limit.remaining}/${data.daily_limit.limit} dotazů dnes`
+        : "";
+      const modeInfo = data.demo_precomputed
+        ? (data.used_embeddings ? " (předpočítaný GraphRAG)" : " (FTS5 demo)")
+        : (data.used_embeddings ? " (vektory + FTS5 + graf)" : " (FTS5 + graf)");
+      $("a-status").textContent = `Nalezeno ${data.passages?.length || 0} pasáží` + modeInfo + limitInfo;
+      renderAskResults();
+    } catch (err) {
+      $("a-status").textContent = `Chyba: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+function appendAnswerWithCitations(container, answerText) {
+  const text = String(answerText || "");
+  const citeRe = /\[([^\[\]:\n]+?):ř\.(\d+)(?:-(\d+))?\]/g;
+  let last = 0;
+  let m;
+  while ((m = citeRe.exec(text))) {
+    if (m.index > last) container.append(document.createTextNode(text.slice(last, m.index)));
+    const image = m[1].trim();
+    const lineStart = Number(m[2]);
+    const lineEnd = m[3] ? Number(m[3]) : lineStart;
+    if (recordByImage.has(image)) {
+      const btn = el("button", "cite-link", m[0]);
+      btn.type = "button";
+      btn.title = `Otevřít ${image} na řádku ${lineStart}`;
+      btn.onclick = () => openDocumentFromOtherView(image, null, lineStart, 1);
+      container.append(btn);
+    } else {
+      container.append(document.createTextNode(m[0]));
+    }
+    last = citeRe.lastIndex;
+  }
+  if (last < text.length) container.append(document.createTextNode(text.slice(last)));
+}
+
+function renderAskResults() {
+  const box = $("ask-results");
+  box.replaceChildren();
+  if (!askHistory.length) {
+    box.append(el("div", "empty", "Položte otázku nad archivním korpusem. Odpovědi vycházejí výhradně z nalezených pasáží."));
+    return;
+  }
+  askHistory.forEach((entry) => {
+    const card = el("div", "ask-answer-card");
+    card.append(el("div", "ask-q", entry.question));
+    const body = el("div", "ask-body");
+    appendAnswerWithCitations(body, entry.answer);
+    card.append(body);
+
+    const passages = entry.passages || [];
+    if (passages.length) {
+      const details = el("details", "");
+      details.style.marginTop = "12px";
+      details.append(el("summary", "", `Použité pasáže z korpusu (${passages.length})`));
+      const plist = el("div", "passage-list");
+      passages.forEach((p, idx) => {
+        const item = el("div", "passage-item");
+        const head = el("div", "passage-head");
+        const lStart = p.line_start || 1;
+        const lEnd = p.line_end || lStart;
+        const lineText = lStart === lEnd ? `ř. ${lStart}` : `ř. ${lStart}–${lEnd}`;
+        const openBtn = el("button", "cite-link", `${p.image}:${lineText}`);
+        openBtn.type = "button";
+        openBtn.onclick = () => openDocumentFromOtherView(p.image, null, lStart, 1);
+        head.append(el("strong", "", `[P${idx + 1}]`), openBtn, el("span", "", `${p.chunk_kind} · skóre ${p.score}`));
+        if (p.graph_links && p.graph_links.length) {
+          head.append(el("span", "", `· graf: ${p.graph_links.join(", ")}`));
+        }
+        item.append(head, el("div", "passage-text", p.text));
+        plist.append(item);
+      });
+      details.append(plist);
+      card.append(details);
+    }
+    box.append(card);
+  });
+}
+
+// ---------- Přepínání pohledů ----------
+function switchView(viewName) {
+  activeView = viewName;
+  $("nav-docs").classList.toggle("on", viewName === "docs");
+  $("nav-graph").classList.toggle("on", viewName === "graph");
+  $("nav-timeline").classList.toggle("on", viewName === "timeline");
+  $("nav-ask").classList.toggle("on", viewName === "ask");
+
+  $("view-docs").classList.toggle("hidden", viewName !== "docs");
+  $("view-graph").classList.toggle("hidden", viewName !== "graph");
+  $("view-timeline").classList.toggle("hidden", viewName !== "timeline");
+  $("view-ask").classList.toggle("hidden", viewName !== "ask");
+
+  $("doc-filters").classList.toggle("hidden", viewName !== "docs");
+  $("count").classList.toggle("hidden", viewName !== "docs");
+
+  if (viewName === "graph") {
+    loadGraph();
+  } else if (viewName === "timeline") {
+    loadTimeline();
+  } else if (viewName === "ask") {
+    initAskView();
+    renderAskResults();
+  }
+}
+
+$("nav-docs").onclick = () => switchView("docs");
+$("nav-graph").onclick = () => switchView("graph");
+$("nav-timeline").onclick = () => switchView("timeline");
+$("nav-ask").onclick = () => switchView("ask");
+
+document.addEventListener("keydown", (e) => {
+  if (!$("auth-screen").classList.contains("hidden")) return;
+  if (activeView !== "docs") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const shown = sorted(visible());
+    if (!shown.length) return;
+    const idx = shown.indexOf(current);
+    const next = idx === -1 ? 0 : (idx + (e.key === "ArrowRight" ? 1 : -1) + shown.length) % shown.length;
+    e.preventDefault();
+    selectRecord(shown[next]);
+  } else if ((e.key === "r" || e.key === "R") && activeControls?.rotate) {
+    activeControls.rotate();
+  } else if (e.key >= "1" && e.key <= "5" && activeControls) {
+    activeControls.show(Number(e.key) - 1);
+  }
+});
+
+$("btn-google-login").onclick = startGoogleLogin;
+$("btn-logout").onclick = handleLogout;
+
+(async function bootstrap() {
+  if (AUTH_CONFIG.demo) {
+    $("demo-banner").classList.remove("hidden");
+    document.body.classList.add("has-demo");
+  }
+  if (IS_WEB && AUTH_CONFIG.mode === "firebase") {
+    if (AUTH_CONFIG.authenticated) {
+      hideAuthScreen(AUTH_CONFIG.email);
+      try {
+        await loadProtectedRecords();
+      } catch (err) {
+        if (!$("auth-screen").classList.contains("hidden")) return;
+        $("detail").replaceChildren(el("div", "empty", err.message));
+      }
+      return;
+    }
+    showAuthScreen("");
+    if (AUTH_CONFIG.firebase?.apiKey && AUTH_CONFIG.firebase?.projectId) {
+      try {
+        const { fbAuth, authMod } = await ensureFirebaseAuth();
+        const redir = await authMod.getRedirectResult(fbAuth);
+        if (redir?.user) {
+          const idToken = await redir.user.getIdToken(true);
+          const session = await exchangeFirebaseToken(idToken);
+          hideAuthScreen(session.email);
+          await loadProtectedRecords();
+        }
+      } catch (err) {
+        $("auth-error").textContent = err?.message || "Přihlášení se nezdařilo.";
+      }
+    }
+    return;
+  }
+  initRecords(embeddedRecords);
+})();
+</script>
+</body>
+</html>

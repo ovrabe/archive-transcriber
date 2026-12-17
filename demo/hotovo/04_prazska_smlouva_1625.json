@@ -1,0 +1,145 @@
+{
+  "image": "04_prazska_smlouva_1625.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "de",
+  "context": "Praha, 1625, smyšlená kupní smlouva",
+  "gemini_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova Bürgerin in Prag verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova, Bürgerin in Prag, verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.",
+    "expanded_transcription": "Geschehen zu Prag den 21. Junii 1625.\nFrau Katerina Bilkova, Bürgerin in Prag, verkauft dem ehrsamen\nJohann Neuman und der Gemeinde Kocourkov ihren Anteil am Salzspeicher\num 600 Gulden rheinisch mit Genehmigung des Salzamtes\nund des Herrn Heinrich von Stein.",
+    "translation_cs": "Stalo se v Praze dne 21. června 1625.\nPaní Kateřina Bílková, měšťanka v Praze, prodává počestnému\nJohannu Neumanovi a obci Kocourkov svůj podíl na solném skladu\nza 600 zlatých rýnských se souhlasem Solního úřadu\na pana Heinricha von Steina.",
+    "disputed_readings": [],
+    "summary_cs": "Pražská měšťanka Kateřina Bílková prodává dne 21. 6. 1625 Johannu Neumanovi a obci Kocourkov podíl na solném skladu za 600 zlatých rýnských.",
+    "language": "němčina",
+    "script": "kurent",
+    "document_type": "kupní smlouva",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-DE-04",
+      "call_number": "Karton II",
+      "folio": "fol. 12r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 2,
+      "other_features": "dvě přitištěné pečetě"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "den 21. Junii 1625",
+      "normalized": "1625-06-21",
+      "meaning": "datum uzavření kupní smlouvy",
+      "quote": "Geschehen zu Prag den 21. Junii 1625.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Prag",
+      "name_modern": "Praha",
+      "role": "místo vydání",
+      "quote": "Geschehen zu Prag",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Katerina Bilkova",
+        "name_normalized": "Kateřina Bílková",
+        "role": "pisatel",
+        "title_or_function": "měšťanka v Praze",
+        "quote": "Frau Katerina Bilkova, Bürgerin in Prag",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Johann Neuman",
+        "name_normalized": "Johann Neuman",
+        "role": "adresát",
+        "title_or_function": "kupec / zástupce obce",
+        "quote": "dem ehrsamen Johann Neuman",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Heinrich von Stein",
+        "name_normalized": "Heinrich von Stein",
+        "role": "zmíněný",
+        "title_or_function": "císařský komisař",
+        "quote": "und des Herrn Heinrich von Stein",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Prag",
+        "name_modern": "Praha",
+        "role": "místo vydání",
+        "quote": "Geschehen zu Prag",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Kocourkov",
+        "name_modern": "Kocourkov",
+        "role": "zmíněné",
+        "quote": "der Gemeinde Kocourkov",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Gemeinde Kocourkov",
+        "name_normalized": "Obec Kocourkov",
+        "quote": "der Gemeinde Kocourkov"
+      },
+      {
+        "name_as_written": "Salzamt",
+        "name_normalized": "Solní úřad",
+        "quote": "des Salzamtes"
+      }
+    ],
+    "dates_mentioned": [],
+    "amounts": [
+      {
+        "as_written": "600 Gulden rheinisch",
+        "value": 600.0,
+        "currency": "zl. r.",
+        "meaning": "kupní cena za podíl na solném skladu",
+        "quote": "um 600 Gulden rheinisch",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "sůl",
+      "kupní smlouva",
+      "sklad"
+    ],
+    "relations": [
+      {
+        "subject": "Kateřina Bílková",
+        "subject_type": "person",
+        "predicate": "prodává podíl za 600 zl. r.",
+        "object": "Johann Neuman",
+        "object_type": "person",
+        "quote": "verkauft dem ehrsamen Johann Neuman",
+        "uncertain": false
+      },
+      {
+        "subject": "Kateřina Bílková",
+        "subject_type": "person",
+        "predicate": "prodává podíl obci",
+        "object": "Obec Kocourkov",
+        "object_type": "organization",
+        "quote": "und der Gemeinde Kocourkov ihren Anteil am Salzspeicher",
+        "uncertain": false
+      }
+    ]
+  }
+}

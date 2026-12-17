@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="632" viewBox="0 0 1200 632" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, uložení do hotovo/ včetně SQLite korpus.db a zobrazení v prohlížeči nebo exportu do Wordu.">
-<rect width="1200" height="632" rx="16" fill="#faf7f1"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Schéma architektury Archivní přepis: lokální fotky v inbox/, zpracování přes Gemini a Claude API, uložení do hotovo/ včetně SQLite korpus.db, zobrazení v prohlížeči, soukromý Cloud Run s Firebase Auth a veřejné DEMO=1.">
+<rect width="1200" height="760" rx="16" fill="#faf7f1"/>
 <rect x="36" y="72" width="250" height="144" rx="12" fill="#fbf1d9" stroke="#d9b766"/>
 <g transform="translate(52 88)" fill="none" stroke="#784f00" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#784f00"><rect x="3.5" y="8.5" width="13" height="10" rx="2"/><path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5M10 12.5v2"/></g>
 <text x="80" y="103" font-size="15" font-weight="600" fill="#784f00" text-anchor="start">inbox/ (lokálně)</text>
@@ -95,4 +95,16 @@
 <text x="322" y="454" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
 <text x="322" y="416" font-size="12" font-weight="400" fill="#6e6459" text-anchor="middle">JSON API,</text>
 <text x="322" y="431" font-size="12" font-weight="400" fill="#6e6459" text-anchor="middle">export</text>
+<rect x="36" y="626" width="552" height="110" rx="12" fill="#ffffff" stroke="#e0d6c7"/>
+<g transform="translate(52 642)" fill="none" stroke="#2f5d3a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#2f5d3a"><path d="M5.5 15.5h9.5a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 6.2 7.2 3.5 3.5 0 0 0 5.5 15.5z"/></g>
+<text x="80" y="657" font-size="15" font-weight="600" fill="#2b2620" text-anchor="start">Soukromý cloud (Cloud Run + Firebase Auth)</text>
+<text x="52" y="684" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">nahledy.py (≤ 2000 px) + nasad_data.py → GCS bucket (5 GB Always Free)</text>
+<text x="52" y="703" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">AUTH_MODE=firebase + ALLOWED_EMAILS + podepsaná HttpOnly cookie (auth.py)</text>
+<text x="52" y="722" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">Dockerfile + docs/NASAZENI.md · 10–20 GB originálů zůstává mimo cloud</text>
+<rect x="612" y="626" width="552" height="110" rx="12" fill="#ffffff" stroke="#e0d6c7"/>
+<g transform="translate(628 642)" fill="none" stroke="#8a5a2b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" color="#8a5a2b"><rect x="1.5" y="3" width="17" height="14" rx="2.5"/><path d="M1.5 7.5h17"/><circle cx="4.5" cy="5.25" r=".7" fill="currentColor" stroke="none"/><circle cx="6.8" cy="5.25" r=".7" fill="currentColor" stroke="none"/></g>
+<text x="656" y="657" font-size="15" font-weight="600" fill="#2b2620" text-anchor="start">Veřejné portfolio demo (DEMO=1)</text>
+<text x="628" y="684" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">scripts/build_demo.py → 7 smyšlených listin + vektorové SVG náhledy</text>
+<text x="628" y="703" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">Bez přihlášení, aliasy jen v paměti relace, předpočítaný RAG + rate-limit</text>
+<text x="628" y="722" font-size="12.5" font-weight="400" fill="#6e6459" text-anchor="start">Spuštění: DEMO=1 python prohlizec.py --web (nulový únik reálných fotek)</text>
 </svg>

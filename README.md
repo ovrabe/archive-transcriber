@@ -38,6 +38,11 @@ Webové rozhraní spuštěné přes `python prohlizec.py --web` nabízí čtyři
 
 Ukázku výstupního formátu nad čistě smyšlenou listinou (bez jakýchkoli archivních fotografií či skutečných jmen) najdeš v [examples/ukazka-vystupu.md](examples/ukazka-vystupu.md).
 
+### Veřejné demo (`DEMO=1`) a cloudové nasazení
+
+- **Lokální i veřejné portfolio demo (`DEMO=1`):** repozitář obsahuje čistě smyšlený 7listinný korpus ze 17. století (španělština, němčina, čeština) s vektorovými SVG náhledy místo fotografií v [`demo/`](demo/) (generuje [`scripts/build_demo.py`](scripts/build_demo.py)). Spustíte ho bez API klíčů a bez přihlášení příkazem `DEMO=1 python prohlizec.py --web` (úpravy aliasů drží jen v paměti relace a v *Zeptej se archivu* nabízí předpočítané dotazy s rate-limitem).
+- **Soukromý cloud (Google Cloud Run + Firebase Auth):** kompletní postup nasazení soukromého archivu na Cloud Run s Google Sign-In (`auth.py`), whitelistovanými e-maily (`ALLOWED_EMAILS`), podepsanou `HttpOnly` cookie, inkrementálními 2000px náhledy (`nahledy.py`) a synchronizací do GCS (`nasad_data.py`, `gcs_store.py`) najdete v [docs/NASAZENI.md](docs/NASAZENI.md). Public demo na Cloud Run lze nasadit ze stejného `Dockerfile` s proměnnou prostředí `DEMO=1`.
+
 ## Architektura
 
 <picture>
@@ -112,7 +117,7 @@ python davka.py pokracovat
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-pytest            # 101 offline testů, zdarma, bez API
+pytest            # 126 offline testů, zdarma, bez API
 pytest -m live    # skutečná API na umělých stránkách (jen na výslovné spuštění)
 ```
 
@@ -123,10 +128,11 @@ pytest -m live    # skutečná API na umělých stránkách (jen na výslovné s
 | `prepis.py`, `modely.py`, `struktura.py` | hlavní pipeline, volání API, zmenšení pro Claude a Pydantic schémata |
 | `davka.py`, `naklady.py` | dávkové zpracování (Gemini + Anthropic Batch API) a sledování nákladů |
 | `vztahy.py`, `korpus.py`, `rag.py` | zpětné vztahy, SQLite korpus s FTS5 a grafem, inkrementální embeddingy a GraphRAG |
-| `prohlizec.py`, `sablony/` | statický HTML prohlížeč a lokální `--web` server (Listiny, Síť, Časová osa, RAG) |
+| `prohlizec.py`, `sablony/` | statický HTML prohlížeč a `--web` server (Listiny, Síť, Časová osa, RAG, `DEMO=1`) |
+| `auth.py`, `gcs_store.py`, `nahledy.py`, `nasad_data.py` | Firebase Auth, GCS úložiště, 2000px webové náhledy a synchronizace do cloudu |
 | `export_docx.py`, `export_md.py`, `rejstrik.py` | export do Wordu (`.docx`), obnova `.md` a chronologický rejstřík `index.csv` |
 | `prompts/*.md` | systémové prompty pro přepis, kontrolu, entity/vztahy a RAG odpovědi |
-| `scripts/` | generátory SVG schématu architektury a bez-fotkových infografik |
+| `scripts/`, `demo/` | generátory infografik/SVG schémat a smyšlený demo korpus (`DEMO=1`) |
 | `examples/ukazka-vystupu.md` | smyšlený ukázkový výstup bez archivních fotografií |
 | `tests/` | offline i live testy s izolací reálných složek |
 

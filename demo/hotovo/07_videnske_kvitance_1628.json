@@ -1,0 +1,149 @@
+{
+  "image": "07_videnske_kvitance_1628.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "de",
+  "context": "Vídeň, 1628, závěrečná kvitance",
+  "gemini_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.",
+    "expanded_transcription": "Wien den 30. Augusti 1628.\nDie Hofkammer in Wien und Heinrich von Stein quittieren\nMateo de Rojas, Clara de Mendoza und Jan Novotný,\ndass alle Rechnungen über 1200 reales und 350 Taler\nvollständig beglichen sind.",
+    "translation_cs": "Ve Vídni dne 30. srpna 1628.\nDvorská komora ve Vídni a Heinrich von Stein potvrzují\nMateovi de Rojas, Claře de Mendoza a Janu Novotnému,\nže všechny účty na 1 200 reálů a 350 tolarů\njsou úplně vyrovnány.",
+    "disputed_readings": [],
+    "summary_cs": "Dvorská komora ve Vídni a Heinrich von Stein dne 30. 8. 1628 potvrzují Mateovi de Rojas, Claře de Mendoza a Janu Novotnému úplné vyrovnání všech účtů (1 200 reálů a 350 tolarů).",
+    "language": "němčina",
+    "script": "kurent",
+    "document_type": "kvitance",
+    "continuity": "celá listina",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-DE-07",
+      "call_number": "Karton III",
+      "folio": "fol. 31r"
+    },
+    "physical_features": {
+      "document_form": "originál",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "velká pečeť Dvorské komory"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "den 30. Augusti 1628",
+      "normalized": "1628-08-30",
+      "meaning": "datum vydání závěrečné kvitance",
+      "quote": "Wien den 30. Augusti 1628.",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "Wien",
+      "name_modern": "Vídeň",
+      "role": "místo vydání",
+      "quote": "Wien den 30. Augusti 1628.",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Heinrich von Stein",
+        "name_normalized": "Heinrich von Stein",
+        "role": "pisatel",
+        "title_or_function": "císařský komisař",
+        "quote": "und Heinrich von Stein quittieren",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Mateo de Rojas",
+        "name_normalized": "Mateo de Rojas",
+        "role": "adresát",
+        "title_or_function": "kupec",
+        "quote": "Mateo de Rojas, Clara de Mendoza",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Clara de Mendoza",
+        "name_normalized": "Clara de Mendoza",
+        "role": "adresát",
+        "title_or_function": "ručitelka",
+        "quote": "Clara de Mendoza und Jan Novotný",
+        "uncertain": false
+      },
+      {
+        "name_as_written": "Jan Novotný",
+        "name_normalized": "Jan Novotný",
+        "role": "adresát",
+        "title_or_function": "purkmistr",
+        "quote": "und Jan Novotný",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Wien",
+        "name_modern": "Vídeň",
+        "role": "místo vydání",
+        "quote": "Wien den 30. Augusti 1628.",
+        "uncertain": false
+      }
+    ],
+    "organizations": [
+      {
+        "name_as_written": "Hofkammer in Wien",
+        "name_normalized": "Dvorská komora ve Vídni",
+        "quote": "Die Hofkammer in Wien"
+      }
+    ],
+    "dates_mentioned": [],
+    "amounts": [
+      {
+        "as_written": "1200 reales",
+        "value": 1200.0,
+        "currency": "reálů",
+        "meaning": "vyrovnaný sevillský účet",
+        "quote": "über 1200 reales",
+        "uncertain": false
+      },
+      {
+        "as_written": "350 Taler",
+        "value": 350.0,
+        "currency": "tolarů",
+        "meaning": "vyrovnaný celní účet",
+        "quote": "und 350 Taler",
+        "uncertain": false
+      }
+    ],
+    "topics": [
+      "kvitance",
+      "vyrovnání",
+      "účetnictví"
+    ],
+    "relations": [
+      {
+        "subject": "Dvorská komora ve Vídni",
+        "subject_type": "organization",
+        "predicate": "potvrzuje vyrovnání pro",
+        "object": "Mateo de Rojas",
+        "object_type": "person",
+        "quote": "Die Hofkammer in Wien und Heinrich von Stein quittieren Mateo de Rojas",
+        "uncertain": false
+      },
+      {
+        "subject": "Heinrich von Stein",
+        "subject_type": "person",
+        "predicate": "potvrzuje vyrovnání pro",
+        "object": "Jan Novotný",
+        "object_type": "person",
+        "quote": "quittieren Mateo de Rojas, Clara de Mendoza und Jan Novotný",
+        "uncertain": false
+      }
+    ]
+  }
+}
