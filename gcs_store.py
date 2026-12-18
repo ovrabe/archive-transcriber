@@ -68,7 +68,7 @@ def _atomic_write_bytes(dest: Path, data: bytes) -> None:
 def _is_allowed_hotovo_file(name: str) -> bool:
     if not _is_safe_flat_name(name):
         return False
-    if name == "prohlizec.html":
+    if name in ("prohlizec.html", "_davka.json"):
         return False
     if name.endswith((".tmp", ".db-wal", ".db-shm", ".db-journal")):
         return False

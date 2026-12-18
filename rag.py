@@ -16,6 +16,7 @@ import re
 import sqlite3
 import sys
 from collections import defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -552,6 +553,7 @@ def ask_archive(
     ask_fn=None,
     embedding_model_name: str | None = None,
     llm_model_name: str | None = None,
+    db_lock=None,
 ) -> dict:
     """Položí dotaz nad korpusem: hybridní vyhledávání + odpověď LLM výhradně z nalezených pasáží."""
     clean_q = korpus.clean_text(question)
@@ -561,25 +563,27 @@ def ask_archive(
     emb_model = embedding_model_name or embedding_model()
     llm_model = llm_model_name or rag_model()
 
-    if ensure_embeddings and (embed_fn is not None or client is not None or _has_gemini_key()):
-        try:
-            sync_embeddings(db_path, model=emb_model, client=client, embed_fn=embed_fn)
-        except Exception:
-            if embed_fn is not None:
-                raise
+    lock_ctx = db_lock if db_lock is not None else nullcontext()
+    with lock_ctx:
+        if ensure_embeddings and (embed_fn is not None or client is not None or _has_gemini_key()):
+            try:
+                sync_embeddings(db_path, model=emb_model, client=client, embed_fn=embed_fn)
+            except Exception:
+                if embed_fn is not None:
+                    raise
 
-    search_out = hybrid_search(
-        db_path,
-        clean_q,
-        lang=lang,
-        doc_type=doc_type,
-        year_from=year_from,
-        year_to=year_to,
-        top_k=top_k,
-        embed_fn=embed_fn,
-        client=client,
-        model=emb_model,
-    )
+        search_out = hybrid_search(
+            db_path,
+            clean_q,
+            lang=lang,
+            doc_type=doc_type,
+            year_from=year_from,
+            year_to=year_to,
+            top_k=top_k,
+            embed_fn=embed_fn,
+            client=client,
+            model=emb_model,
+        )
     passages = search_out["results"]
 
     if not passages:
@@ -592,18 +596,37 @@ def ask_archive(
             "used_embeddings": search_out["used_embeddings"],
         }
 
-    prompt = modely.load_prompt(
-        "rag_odpoved.md",
-        passages=_format_passages_for_prompt(passages),
-        question=clean_q,
-    )
+    raw_template = (modely.PROMPTS_DIR / "rag_odpoved.md").read_text(encoding="utf-8")
+    marker = "DODANÉ PASÁŽE Z KORPUSU:"
+    formatted_passages = _format_passages_for_prompt(passages)
+    if marker in raw_template:
+        sys_part, user_part = raw_template.split(marker, 1)
+        system_instruction = sys_part.strip()
+        user_prompt = modely.substitute_prompt(
+            marker + user_part,
+            passages=formatted_passages,
+            question=clean_q,
+        ).strip()
+    else:
+        system_instruction = ""
+        user_prompt = modely.substitute_prompt(
+            raw_template,
+            passages=formatted_passages,
+            question=clean_q,
+        ).strip()
 
     if ask_fn is not None:
-        answer_text = str(ask_fn(prompt) or "").strip()
+        full_prompt = f"{system_instruction}\n\n{user_prompt}" if system_instruction else user_prompt
+        answer_text = str(ask_fn(full_prompt) or "").strip()
     else:
         gemini_client = _get_gemini_client(client)
         try:
-            response = gemini_client.models.generate_content(model=llm_model, contents=prompt)
+            cfg = types.GenerateContentConfig(system_instruction=system_instruction) if system_instruction else None
+            response = gemini_client.models.generate_content(
+                model=llm_model,
+                contents=user_prompt,
+                config=cfg,
+            )
         except errors.ClientError as err:
             if err.code == 429:
                 raise modely.QuotaExhausted(modely._quota_message(err)) from err

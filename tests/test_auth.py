@@ -450,7 +450,7 @@ def test_firebase_web_server_auth_flow_gcs_and_ask_limit(tmp_path, monkeypatch):
             st, _, _ = request(protected)
             assert st == 401, f"{protected} měl vrátit 401 bez přihlášení, vrátil {st}"
 
-        for protected_post in ("/api/alias", "/api/ask", "/api/sync"):
+        for protected_post in ("/api/alias", "/api/bundles", "/api/ask", "/api/sync"):
             st, _, _ = request(protected_post, method="POST", body={})
             assert st == 401
 

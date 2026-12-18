@@ -15,6 +15,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import rejstrik
 
@@ -1534,7 +1535,11 @@ def build_corpus(
 
 
 def _connect_readonly(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        resolved = Path(db_path).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise sqlite3.OperationalError(f"Nelze otevřít databázi: {exc}") from exc
+    conn = sqlite3.connect(f"file:{quote(resolved.as_posix(), safe='/')}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 

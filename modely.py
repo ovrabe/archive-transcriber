@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 
 import anthropic
@@ -110,12 +111,19 @@ def prompt_version(translit_only: bool = False) -> str:
     return digest.hexdigest()[:10]
 
 
+def substitute_prompt(template: str, **values: str) -> str:
+    """Jednoprůchodové nahrazení placeholderů {klíč} bez kolize s obsahem hodnot."""
+    if not values:
+        return template
+    pattern = re.compile("|".join(re.escape("{" + key + "}") for key in values))
+    mapping = {"{" + key + "}": value for key, value in values.items()}
+    return pattern.sub(lambda m: mapping[m.group(0)], template)
+
+
 def load_prompt(name: str, **values: str) -> str:
-    # Záměrně replace místo str.format: prompty můžou obsahovat složené závorky.
+    # Záměrně jednoprůchodové nahrazení místo str.format: prompty můžou obsahovat složené závorky.
     text = (PROMPTS_DIR / name).read_text(encoding="utf-8")
-    for key, value in values.items():
-        text = text.replace("{" + key + "}", value)
-    return text
+    return substitute_prompt(text, **values)
 
 
 def _image_part(image_path: Path):

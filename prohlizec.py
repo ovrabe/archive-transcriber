@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -409,7 +410,13 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return False
 
         drive_only = self.drive is not None and self.drive.mode == "drive_only"
-        if self.gcs is not None and not drive_only:
+        has_gcs = self.gcs is not None and not drive_only
+        has_drive = self.drive is not None and self.drive.mode in ("fallback", "drive_only")
+        if (has_gcs or has_drive) and not self._is_corpus_image(rel.name, allow_preview_jpg_suffix=True):
+            self._send_json(404, {"error": "Soubor nepatří do korpusu."}, send_body=send_body)
+            return True
+
+        if has_gcs:
             result = self.gcs.fetch_preview_image(rel.name)
             if result is not None:
                 data, content_type = result
@@ -421,10 +428,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 self._send_bytes(200, data, content_type, send_body=send_body)
                 return True
 
-        if self.drive is not None and self.drive.mode in ("fallback", "drive_only"):
-            if not self._is_corpus_image(rel.name, allow_preview_jpg_suffix=True):
-                self._send_json(404, {"error": "Soubor nepatří do korpusu."}, send_body=send_body)
-                return True
+        if has_drive:
             try:
                 result = self.drive.fetch_preview_image(rel.name)
             except drive_store.DriveFileTooLargeError as exc:
@@ -705,6 +709,9 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 self._send_json(404, {"error": "Neznámý endpoint."})
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
+        except sqlite3.Error as exc:
+            print(f"[archivni-prepis] Chyba databáze při GET {parsed.path}: {exc}", file=sys.stderr)
+            self._send_json(503, {"error": "Databáze korpusu není momentálně dostupná."})
 
     def do_HEAD(self):
         self._handle_get_or_head(send_body=False)
@@ -807,7 +814,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                     {"synced": True, "hotovo": hotovo_stats, "previews": preview_stats, "corpus": corpus_stats},
                 )
             except Exception as exc:
-                self._send_json(503, {"error": f"Synchronizace selhala: {exc}"})
+                print(f"[archivni-prepis] Synchronizace selhala: {exc}", file=sys.stderr)
+                self._send_json(503, {"error": "Synchronizace dat ze vzdáleného úložiště selhala."})
             return
 
         try:
@@ -959,9 +967,10 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                                 self.gcs.upload_bundles(self.output_dir)
                                 result["gcs_synced"] = True
                             except Exception as exc:
+                                print(f"[archivni-prepis] Nahrání svazků do GCS selhalo: {exc}", file=sys.stderr)
                                 self._send_json(
                                     503,
-                                    {"error": f"Svazek byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
+                                    {"error": "Svazek byl uložen lokálně, ale nahrání do GCS selhalo."},
                                 )
                                 return
                 self._send_json(200, result)
@@ -1000,8 +1009,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                     return
                 acquired_day = quota["date"]
 
-            with lock_ctx:
-                if self.demo_mode:
+            if self.demo_mode:
+                with lock_ctx:
                     matched = _match_demo_rag(self.demo_rag_entries, question)
                     if matched is not None:
                         result = dict(matched)
@@ -1015,16 +1024,17 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                             year_to=year_to,
                             limit=top_k,
                         )
-                else:
-                    result = rag.ask_archive(
-                        self.db_path,
-                        question,
-                        lang=lang,
-                        doc_type=doc_type,
-                        year_from=year_from,
-                        year_to=year_to,
-                        top_k=top_k,
-                    )
+            else:
+                result = rag.ask_archive(
+                    self.db_path,
+                    question,
+                    lang=lang,
+                    doc_type=doc_type,
+                    year_from=year_from,
+                    year_to=year_to,
+                    top_k=top_k,
+                    db_lock=self.db_lock,
+                )
             if quota and quota.get("limit", 0) > 0:
                 result["daily_limit"] = quota
             self._send_json(200, result)
@@ -1039,7 +1049,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             if acquired_day is not None and self.ask_limiter is not None:
                 self.ask_limiter.refund(acquired_day)
-            self._send_json(503, {"error": f"Chyba RAG dotazu: {exc}"})
+            print(f"[archivni-prepis] Chyba RAG dotazu: {exc}", file=sys.stderr)
+            self._send_json(503, {"error": "RAG dotaz se nepodařilo zpracovat."})
 
 
 def create_web_server(
@@ -1165,7 +1176,14 @@ def create_web_server(
         demo_bundles=demo_bundles,
         public_auth_config=public_auth_config,
     )
-    server = ThreadingHTTPServer((host, port), handler)
+    class _ViewerHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def finish_request(self, request, client_address):
+            request.settimeout(30.0)
+            super().finish_request(request, client_address)
+
+    server = _ViewerHTTPServer((host, port), handler)
     if demo_tmp is not None:
         orig_close = server.server_close
 
