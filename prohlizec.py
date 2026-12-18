@@ -361,10 +361,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
     def _guard_static_request(self) -> bool:
         parsed = urlsplit(self.path)
         if parsed.path == "/" and self.viewer_rel:
-            self.send_response(302)
-            self.send_header("Location", f"/{self.viewer_rel}")
-            self.end_headers()
-            return False
+            self.path = f"/{self.viewer_rel}"
         local_path = Path(self.translate_path(self.path))
         if not self._is_allowed_static_file(local_path):
             self.send_error(403, "Pristup odepren")
@@ -557,7 +554,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             self._send_json(200, self._auth_public_payload(session), send_body=send_body)
             return
 
-        if self.demo_mode and self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
+        is_viewer_path = parsed.path == "/" or (bool(self.viewer_rel) and parsed.path == f"/{self.viewer_rel}")
+        if self.demo_mode and is_viewer_path:
             if self.output_dir is not None and self.inbox_dir is not None:
                 with (self.db_lock if self.db_lock is not None else nullcontext()):
                     recs = load_records(
@@ -571,13 +569,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 return
 
         if self._is_firebase_auth():
-            if parsed.path == "/" and self.viewer_rel:
-                self.send_response(302)
-                self.send_header("Location", f"/{self.viewer_rel}")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return
-            if self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
+            if is_viewer_path:
                 session = self._current_session()
                 shell = render_page([], auth_config=self._auth_public_payload(session))
                 self._send_html(200, shell, send_body=send_body)

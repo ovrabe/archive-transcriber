@@ -151,7 +151,7 @@ def test_session_sign_verify_and_tamper_checks():
 
 def test_cookie_headers_and_extraction():
     hdr = auth.build_set_cookie_header("tok.sig", max_age=3600, secure=True)
-    assert "archiv_session=tok.sig" in hdr
+    assert "__session=tok.sig" in hdr
     assert "HttpOnly" in hdr
     assert "Secure" in hdr
     assert "SameSite=Lax" in hdr
@@ -162,7 +162,7 @@ def test_cookie_headers_and_extraction():
     assert "HttpOnly" in clear_hdr
     assert "Secure" in clear_hdr
 
-    raw_cookie = "cizi=a=b:c; broken_segment; archiv_session=tok.sig; theme=paper"
+    raw_cookie = "cizi=a=b:c; broken_segment; __session=tok.sig; theme=paper"
     assert auth.extract_cookie(raw_cookie) == "tok.sig"
 
 

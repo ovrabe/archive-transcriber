@@ -1,0 +1,40 @@
+{
+  "hosting": [
+    {
+      "target": "private",
+      "public": "hosting",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "run": {
+            "serviceId": "archivni-listiny",
+            "region": "europe-west3"
+          }
+        }
+      ]
+    },
+    {
+      "target": "demo",
+      "public": "hosting",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "run": {
+            "serviceId": "archivni-listiny-demo",
+            "region": "europe-west3"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -20,7 +20,7 @@ from google.oauth2 import id_token as google_id_token
 
 AUTH_MODE_NONE = "none"
 AUTH_MODE_FIREBASE = "firebase"
-SESSION_COOKIE_NAME = "archiv_session"
+SESSION_COOKIE_NAME = "__session"
 DEFAULT_SESSION_TTL_SECONDS = 7 * 86400
 MAX_SESSION_TTL_SECONDS = 30 * 86400
 MIN_SESSION_TTL_SECONDS = 60
