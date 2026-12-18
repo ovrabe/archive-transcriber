@@ -8,6 +8,8 @@ import threading
 import urllib.error
 import urllib.request
 
+import pytest
+
 import prohlizec
 from conftest import make_image, sample_analysis, sample_entities
 from test_offline import run
@@ -203,3 +205,49 @@ def test_prepis_updates_prohlizec_html(fake_api, folders):
     assert run(folders) == 0
     page = (output / "prohlizec.html").read_text(encoding="utf-8")
     assert [r["image"] for r in embedded_records(page)] == ["listina.jpg"]
+
+
+def test_web_server_handles_bad_params_missing_db_and_oversized_body(folders):
+    inbox, output = folders
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "listina.json").write_text(
+        json.dumps(
+            {
+                "image": "listina.jpg",
+                "processed": "2026-12-15",
+                "analysis": sample_analysis().model_dump(),
+                "entities": sample_entities().model_dump(),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    server, url = prohlizec.create_web_server(output, inbox, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = url.rsplit("/", 2)[0]
+    try:
+        # Neplatný číselný parametr v query -> 400
+        with pytest.raises(urllib.error.HTTPError) as exc_bad_param:
+            urllib.request.urlopen(f"{base_url}/api/search?year_from=abc")
+        assert exc_bad_param.value.code == 400
+
+        # Příliš velké tělo POST požadavku -> 400
+        big_req = urllib.request.Request(
+            f"{base_url}/api/alias",
+            data=b"x" * (prohlizec.MAX_API_BODY_BYTES + 10),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_big:
+            urllib.request.urlopen(big_req)
+        assert exc_big.value.code == 400
+
+        # Chybějící / nedostupná korpus.db -> 503 místo pádu handleru
+        (output / "korpus.db").unlink()
+        with pytest.raises(urllib.error.HTTPError) as exc_db:
+            urllib.request.urlopen(f"{base_url}/api/search?q=test")
+        assert exc_db.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()

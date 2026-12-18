@@ -26,7 +26,7 @@ import nahledy
 import rag
 
 PROJECT_DIR = Path(__file__).parent
-GCS_RSYNC_HOTOVO_EXCLUDE = r"(^|/)(\.DS_Store|_nahledy/.*|.*\.tmp|.*\.db-(wal|shm|journal))$"
+GCS_RSYNC_HOTOVO_EXCLUDE = r"(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|_davka\.json|.*\.md|.*\.csv|.*\.tmp|.*\.db-(wal|shm|journal))$"
 GCS_RSYNC_NAHLEDY_EXCLUDE = r"(^|/)(\.DS_Store|.*\.tmp)$"
 
 
@@ -372,7 +372,9 @@ def _output_upload_size_bytes(output_dir: Path) -> int:
             continue
         if any(part.startswith(".") for part in parts):
             continue
-        if item.name.endswith(".tmp") or item.name.endswith((".db-wal", ".db-shm", ".db-journal")):
+        if item.name in ("prohlizec.html", "_davka.json") or item.name.endswith(
+            (".md", ".csv", ".tmp", ".db-wal", ".db-shm", ".db-journal")
+        ):
             continue
         total += item.stat().st_size
     return total

@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -357,7 +358,8 @@ def verify_firebase_id_token(
     except (ValueError, google_auth_exceptions.GoogleAuthError) as exc:
         raise InvalidTokenError("Neplatný nebo vypršelý Firebase token.") from exc
     except Exception as exc:
-        raise InvalidTokenError(f"Ověření tokenu selhalo: {exc}") from exc
+        print(f"[archivni-prepis] Ověření Firebase tokenu selhalo: {exc}", file=sys.stderr)
+        raise InvalidTokenError("Ověření tokenu selhalo.") from exc
 
     if not isinstance(claims, Mapping):
         raise InvalidTokenError("Neplatný formát ověřených údajů tokenu.")
