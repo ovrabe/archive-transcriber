@@ -72,7 +72,7 @@ gcloud storage rsync -r \
 
 # 2. Výstupy, korpus.db a aliasy.json (bez lokálního HTML prohlížeče a dočasných souborů)
 gcloud storage rsync -r \
-  --exclude='(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|.*\.tmp|.*\.db-(wal|shm|journal))$' \
+  --exclude='(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|_davka\.json|.*\.md|.*\.csv|.*\.tmp|.*\.db-(wal|shm|journal))$' \
   hotovo "gs://$BUCKET/hotovo"
 ```
 

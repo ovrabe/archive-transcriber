@@ -825,9 +825,6 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
-        except sqlite3.Error as exc:
-            print(f"[archivni-prepis] Chyba databáze při GET {parsed.path}: {exc}", file=sys.stderr)
-            self._send_json(503, {"error": "Databáze korpusu není momentálně dostupná."})
             return
 
         if parsed.path == "/api/session":
