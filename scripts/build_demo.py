@@ -735,8 +735,8 @@ def _demo_documents() -> list[dict]:
                 "language": "španělština",
                 "script": "humanistická kurzíva",
                 "document_type": "upomínka",
-                "continuity": "celá listina",
-                "visible_archival_data": {"archive_stamp": "DEMO-ES-05", "call_number": "Karton II", "folio": "fol. 19v"},
+                "continuity": "začátek",
+                "visible_archival_data": {"archive_stamp": "DEMO-ES-05", "call_number": "Karton II", "folio": "fol. 19r"},
                 "physical_features": {
                     "document_form": "opis",
                     "autograph_signature": "ne",
@@ -831,6 +831,78 @@ def _demo_documents() -> list[dict]:
                         "uncertain": False,
                     },
                 ],
+            },
+        },
+        {
+            "image": "05_sevillska_upominka_1626_str2.svg",
+            "language_hint": "es",
+            "context": "Sevilla, 1626, závěr upomínky (2. strana)",
+            "svg_title": "Requerimiento (str. 2) · Sevilla 1626",
+            "svg_seal": "MENDOZA",
+            "gemini_transcription": (
+                "Y si no llegase la libranza en Viena antes de Pentecostés,\n"
+                "pedirá mi procurador certificación ante el escribano mayor.\n"
+                "Dios guarde a Vuestras Mercedes muchos años.\n"
+                "Doña Clara de Mendoza [vlastnoruční podpis]"
+            ),
+            "analysis": {
+                "corrected_transcription": (
+                    "Y si no llegase la libranza en Viena antes de Pentecostés,\n"
+                    "pedirá mi procurador certificación ante el escribano mayor.\n"
+                    "Dios guarde a Vuestras Mercedes muchos años.\n"
+                    "Doña Clara de Mendoza [vlastnoruční podpis]"
+                ),
+                "expanded_transcription": (
+                    "Y si no llegase la libranza en Viena antes de Pentecostés,\n"
+                    "pedirá mi procurador certificación ante el escribano mayor.\n"
+                    "Dios guarde a Vuestras Mercedes muchos años.\n"
+                    "Doña Clara de Mendoza [vlastnoruční podpis]"
+                ),
+                "translation_cs": (
+                    "A nedorazí-li poukázka do Vídně před svatodušními svátky,\n"
+                    "vyžádá si můj zmocněnec potvrzení u vrchního písaře.\n"
+                    "Bůh zachovej Vaše Milosti po mnohá léta.\n"
+                    "Doña Clara de Mendoza [vlastnoruční podpis]"
+                ),
+                "disputed_readings": [],
+                "summary_cs": (
+                    "Druhá strana upomínky Doñy Clary de Mendoza se stanovením lhůty doručení "
+                    "poukázky do Vídně před svatodušními svátky a s vlastnoručním podpisem."
+                ),
+                "language": "španělština",
+                "script": "humanistická kurzíva",
+                "document_type": "upomínka",
+                "continuity": "konec",
+                "visible_archival_data": {"archive_stamp": "DEMO-ES-05", "call_number": "Karton II", "folio": "fol. 19v"},
+                "physical_features": {
+                    "document_form": "opis",
+                    "autograph_signature": "ano",
+                    "hands_count": 1,
+                    "other_features": "závěr dopisu a podpis na rubu listu",
+                },
+                "photo_quality": {"readability": "dobrá", "issues": [], "note": ""},
+            },
+            "entities": {
+                "document_date": {"as_written": "", "normalized": "", "meaning": "", "quote": "", "uncertain": False},
+                "place_of_issue": {"name_as_written": "", "name_modern": "", "role": "místo vydání", "quote": "", "uncertain": False},
+                "persons": [
+                    {
+                        "name_as_written": "Doña Clara de Mendoza",
+                        "name_normalized": "Clara de Mendoza",
+                        "role": "pisatel",
+                        "title_or_function": "věřitelka",
+                        "quote": "Doña Clara de Mendoza [vlastnoruční podpis]",
+                        "uncertain": False,
+                    }
+                ],
+                "places": [
+                    {"name_as_written": "Viena", "name_modern": "Vídeň", "role": "zmíněné", "quote": "en Viena", "uncertain": False}
+                ],
+                "organizations": [],
+                "dates_mentioned": [],
+                "amounts": [],
+                "topics": ["upomínka", "lhůta", "dálkový obchod"],
+                "relations": [],
             },
         },
         {
@@ -1284,8 +1356,9 @@ def build_demo(demo_dir: Path = DEFAULT_DEMO_DIR) -> dict:
             encoding="utf-8",
         )
 
-    # Výchozí prázdný aliasy.json, aby demo začínalo s viditelnými variantami jmen ke sloučení
+    # Výchozí prázdný aliasy.json a svazky.json (v demu běží auto seskupení 2stránkové upomínky)
     korpus.save_aliases(hotovo_dir, korpus._empty_aliases())
+    korpus.save_bundles(hotovo_dir, korpus._empty_bundles())
     db_path = hotovo_dir / korpus.DB_FILENAME
     corpus_stats = korpus.build_corpus(hotovo_dir, db_path=db_path)
 

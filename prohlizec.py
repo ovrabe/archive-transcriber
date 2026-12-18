@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from dotenv import load_dotenv
 
 import auth
+import drive_store
 import export_docx
 import gcs_store
 import korpus
@@ -197,8 +198,18 @@ def load_records(
     output_dir: Path,
     inbox_dir: Path,
     remote_images: set[str] | None = None,
+    *,
+    bundles_config: dict | None = None,
+    aliases: dict | None = None,
 ) -> list:
     records = rejstrik.load_records(output_dir)
+    cfg = bundles_config if bundles_config is not None else korpus.load_bundles(output_dir)
+    alias_map = aliases if aliases is not None else korpus.load_aliases(output_dir)
+    _, page_meta = korpus.resolve_bundles(
+        records,
+        cfg,
+        alias_lookup=korpus._build_alias_lookup(alias_map),
+    )
     for record in records:
         image_name = str(record.get("image", ""))
         display_photo = _resolve_display_photo(inbox_dir, output_dir, image_name)
@@ -207,6 +218,9 @@ def load_records(
             record["photo_url"] = quote(os.path.relpath(display_photo.resolve(), output_dir.resolve()))
         else:
             record["photo_url"] = _resolve_remote_photo_url(inbox_dir, output_dir, image_name, remote_images)
+        meta = page_meta.get(image_name)
+        if meta is not None:
+            record.update(meta)
     return records
 
 
@@ -273,11 +287,13 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         token_verifier=None,
         ask_limiter: auth.DailyAskLimiter | None = None,
         gcs: gcs_store.GcsStore | None = None,
+        drive: drive_store.DriveStore | None = None,
         remote_images: set[str] | None = None,
         remote_images_lock: threading.Lock | None = None,
         demo_mode: bool = False,
         demo_rag_entries: list[dict] | None = None,
         demo_aliases: dict | None = None,
+        demo_bundles: dict | None = None,
         public_auth_config: dict | None = None,
         **kwargs,
     ):
@@ -291,11 +307,13 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.token_verifier = token_verifier
         self.ask_limiter = ask_limiter
         self.gcs = gcs
+        self.drive = drive
         self.remote_images = remote_images
         self.remote_images_lock = remote_images_lock
         self.demo_mode = demo_mode
         self.demo_rag_entries = demo_rag_entries or []
         self.demo_aliases = demo_aliases
+        self.demo_bundles = demo_bundles
         self.public_auth_config = public_auth_config
         self._has_cache_control = False
         super().__init__(*args, **kwargs)
@@ -353,8 +371,32 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return False
         return True
 
-    def _try_serve_gcs_preview(self, *, send_body: bool = True) -> bool:
-        if self.gcs is None or self.inbox_dir is None:
+    def _is_corpus_image(self, image_name: str, *, allow_preview_jpg_suffix: bool = False) -> bool:
+        """Ověří proti korpusu, že požadovaný soubor skutečně patří mezi zpracované listiny."""
+        if not gcs_store._is_safe_flat_name(image_name):
+            return False
+        candidates = (image_name, image_name[:-4]) if (allow_preview_jpg_suffix and image_name.lower().endswith(".jpg")) else (image_name,)
+        if self.db_path is not None and self.db_path.is_file():
+            try:
+                conn = korpus._connect_readonly(self.db_path)
+                try:
+                    placeholders = ",".join("?" for _ in candidates)
+                    row = conn.execute(
+                        f"SELECT 1 FROM documents WHERE image IN ({placeholders}) LIMIT 1",
+                        candidates,
+                    ).fetchone()
+                    return row is not None
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+        if self.output_dir is not None and self.output_dir.is_dir():
+            known = {str(r.get("image") or "") for r in rejstrik.load_records(self.output_dir)}
+            return any(c in known for c in candidates)
+        return False
+
+    def _try_serve_remote_preview(self, *, send_body: bool = True) -> bool:
+        if (self.gcs is None and self.drive is None) or self.inbox_dir is None:
             return False
         try:
             inbox_root = self.inbox_dir.resolve()
@@ -368,18 +410,43 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return False
         if target.is_file():
             return False
-        result = self.gcs.fetch_preview_image(rel.name)
-        if result is None:
+
+        drive_only = self.drive is not None and self.drive.mode == "drive_only"
+        if self.gcs is not None and not drive_only:
+            result = self.gcs.fetch_preview_image(rel.name)
+            if result is not None:
+                data, content_type = result
+                if send_body:
+                    try:
+                        gcs_store._atomic_write_bytes(target, data)
+                    except OSError:
+                        pass
+                self._send_bytes(200, data, content_type, send_body=send_body)
+                return True
+
+        if self.drive is not None and self.drive.mode in ("fallback", "drive_only"):
+            if not self._is_corpus_image(rel.name, allow_preview_jpg_suffix=True):
+                self._send_json(404, {"error": "Soubor nepatří do korpusu."}, send_body=send_body)
+                return True
+            try:
+                result = self.drive.fetch_preview_image(rel.name)
+            except drive_store.DriveFileTooLargeError as exc:
+                self._send_json(413, {"error": str(exc)}, send_body=send_body)
+                return True
+            except drive_store.DriveError as exc:
+                self._send_json(503, {"error": str(exc)}, send_body=send_body)
+                return True
+            if result is None:
+                self._send_json(404, {"error": "Náhled na Google Disku nebyl nalezen."}, send_body=send_body)
+                return True
+            data, content_type = result
+            self._send_bytes(200, data, content_type, send_body=send_body)
+            return True
+
+        if self.gcs is not None:
             self._send_json(404, {"error": "Náhled v GCS nebyl nalezen."}, send_body=send_body)
             return True
-        data, content_type = result
-        if send_body:
-            try:
-                gcs_store._atomic_write_bytes(target, data)
-            except OSError:
-                pass
-        self._send_bytes(200, data, content_type, send_body=send_body)
-        return True
+        return False
 
     def _send_json(
         self,
@@ -423,6 +490,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache_control)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if send_body:
             self.wfile.write(data)
@@ -431,16 +499,37 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         assert self.output_dir is not None
         records = rejstrik.load_records(self.output_dir)
         image_filter = (params.get("image") or [""])[0].strip()
+        bundle_filter = (params.get("bundle") or [""])[0].strip()
+        grouped_param = (params.get("grouped") or ["1"])[0].strip().lower()
+        group_by_bundle = grouped_param not in ("0", "false", "no")
+
+        if self.demo_mode and self.demo_bundles is not None:
+            with (self.db_lock if self.db_lock is not None else nullcontext()):
+                bundles_cfg = dict(self.demo_bundles)
+        else:
+            bundles_cfg = korpus.load_bundles(self.output_dir)
+
         filename = "archivni_listiny.docx"
         if image_filter:
             records = [r for r in records if r.get("image") == image_filter]
             ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(image_filter).stem).strip("._") or "listina"
             filename = f"{ascii_stem}.docx"
+            group_by_bundle = False
+        elif bundle_filter:
+            bundles_list, _ = korpus.resolve_bundles(records, bundles_cfg)
+            target_bundle = next((b for b in bundles_list if b["id"] == bundle_filter), None)
+            if target_bundle is None:
+                self._send_json(404, {"error": "Svazek nebyl nalezen."})
+                return
+            page_set = set(target_bundle["pages"])
+            records = [r for r in records if r.get("image") in page_set]
+            ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target_bundle["id"]).strip("._") or "svazek"
+            filename = f"{ascii_stem}.docx"
         if not records:
             self._send_json(404, {"error": "Žádný záznam pro export do Wordu."})
             return
         buf = io.BytesIO()
-        export_docx.render_docx(records).save(buf)
+        export_docx.render_docx(records, bundles_config=bundles_cfg, group_by_bundle=group_by_bundle).save(buf)
         data = buf.getvalue()
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
@@ -450,6 +539,14 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _auth_public_payload(self, session: auth.SessionInfo | None) -> dict:
+        if self.demo_mode and self.public_auth_config is not None:
+            payload = dict(self.public_auth_config)
+        else:
+            payload = self.auth_config.public_config(session)
+        payload["originals_available"] = bool(not self.demo_mode and self.drive is not None)
+        return payload
+
     def _handle_get_or_head(self, *, send_body: bool) -> None:
         parsed = urlsplit(self.path)
         if parsed.path == "/healthz":
@@ -457,14 +554,19 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/auth/config":
             session = self._current_session()
-            cfg_payload = self.public_auth_config if self.demo_mode and self.public_auth_config is not None else self.auth_config.public_config(session)
-            self._send_json(200, cfg_payload, send_body=send_body)
+            self._send_json(200, self._auth_public_payload(session), send_body=send_body)
             return
 
         if self.demo_mode and self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
             if self.output_dir is not None and self.inbox_dir is not None:
-                recs = load_records(self.output_dir, self.inbox_dir)
-                html = render_page(recs, auth_config=self.public_auth_config)
+                with (self.db_lock if self.db_lock is not None else nullcontext()):
+                    recs = load_records(
+                        self.output_dir,
+                        self.inbox_dir,
+                        bundles_config=self.demo_bundles,
+                        aliases=self.demo_aliases,
+                    )
+                html = render_page(recs, auth_config=self._auth_public_payload(None))
                 self._send_html(200, html, send_body=send_body)
                 return
 
@@ -477,7 +579,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 return
             if self.viewer_rel and parsed.path == f"/{self.viewer_rel}":
                 session = self._current_session()
-                shell = render_page([], auth_config=self.auth_config.public_config(session))
+                shell = render_page([], auth_config=self._auth_public_payload(session))
                 self._send_html(200, shell, send_body=send_body)
                 return
             ok, _ = self._require_auth(send_body=send_body)
@@ -488,14 +590,14 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             if parsed.path.startswith("/api/"):
                 self._send_json(405, {"error": "Použij GET nebo POST."}, send_body=False)
                 return
-            if self._try_serve_gcs_preview(send_body=False):
+            if self._try_serve_remote_preview(send_body=False):
                 return
             if self._guard_static_request():
                 super().do_HEAD()
             return
 
         if not parsed.path.startswith("/api/"):
-            if self._try_serve_gcs_preview(send_body=True):
+            if self._try_serve_remote_preview(send_body=True):
                 return
             if self._guard_static_request():
                 super().do_GET()
@@ -510,12 +612,57 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 lock_ctx = self.remote_images_lock if self.remote_images_lock is not None else nullcontext()
                 with lock_ctx:
                     remote_copy = set(self.remote_images) if self.remote_images is not None else None
-                records = load_records(
-                    self.output_dir,
-                    self.inbox_dir if self.inbox_dir is not None else self.output_dir,
-                    remote_images=remote_copy,
-                )
+                if self.demo_mode:
+                    with (self.db_lock if self.db_lock is not None else nullcontext()):
+                        records = load_records(
+                            self.output_dir,
+                            self.inbox_dir if self.inbox_dir is not None else self.output_dir,
+                            remote_images=remote_copy,
+                            bundles_config=self.demo_bundles,
+                            aliases=self.demo_aliases,
+                        )
+                else:
+                    records = load_records(
+                        self.output_dir,
+                        self.inbox_dir if self.inbox_dir is not None else self.output_dir,
+                        remote_images=remote_copy,
+                    )
                 self._send_json(200, {"records": records})
+                return
+            if parsed.path == "/api/bundles":
+                if self.demo_mode and self.demo_bundles is not None:
+                    with (self.db_lock if self.db_lock is not None else nullcontext()):
+                        bundles = korpus.get_bundles(self.db_path)
+                        cfg_payload = korpus.normalize_bundles_config(self.demo_bundles)
+                else:
+                    bundles = korpus.get_bundles(self.db_path)
+                    cfg_payload = korpus.load_bundles(self.output_dir)
+                self._send_json(200, {"bundles": bundles, "config": cfg_payload})
+                return
+            if parsed.path == "/api/photo/original":
+                if self.demo_mode or self.drive is None:
+                    self._send_json(404, {"error": "Originály z Google Disku nejsou aktivní."})
+                    return
+                image_name = (params.get("image") or [""])[0].strip()
+                if not image_name or not gcs_store._is_safe_flat_name(image_name):
+                    self._send_json(400, {"error": "Neplatný název souboru."})
+                    return
+                if not self._is_corpus_image(image_name):
+                    self._send_json(404, {"error": "Soubor nepatří do korpusu."})
+                    return
+                try:
+                    result = self.drive.fetch_original_image(image_name)
+                except drive_store.DriveFileTooLargeError as exc:
+                    self._send_json(413, {"error": str(exc)})
+                    return
+                except drive_store.DriveError as exc:
+                    self._send_json(503, {"error": str(exc)})
+                    return
+                if result is None:
+                    self._send_json(404, {"error": "Originální fotografie nebyla na Google Disku nalezena."})
+                    return
+                data, content_type = result
+                self._send_bytes(200, data, content_type, cache_control="private, max-age=3600", send_body=send_body)
                 return
             if parsed.path == "/api/export.docx":
                 self._send_docx(params)
@@ -598,7 +745,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
             )
             return
 
-        if parsed.path not in ("/api/session", "/api/alias", "/api/ask", "/api/sync"):
+        if parsed.path not in ("/api/session", "/api/alias", "/api/bundles", "/api/ask", "/api/sync"):
             self._send_json(404, {"error": "Neznámý endpoint."})
             return
 
@@ -613,8 +760,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         lock_ctx = self.db_lock if self.db_lock is not None else nullcontext()
 
         if parsed.path == "/api/sync":
-            if self.gcs is None:
-                self._send_json(400, {"error": "Synchronizace vyžaduje proměnnou GCS_BUCKET."})
+            if self.gcs is None and self.drive is None:
+                self._send_json(400, {"error": "Synchronizace vyžaduje proměnnou GCS_BUCKET nebo GDRIVE_FOLDER_ID."})
                 return
             try:
                 raw_len = self.headers.get("Content-Length")
@@ -629,25 +776,46 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 return
             try:
                 with lock_ctx:
-                    hotovo_stats = self.gcs.sync_hotovo_to_local(self.output_dir)
+                    hotovo_stats = (
+                        self.gcs.sync_hotovo_to_local(self.output_dir)
+                        if self.gcs is not None
+                        else {"downloaded": 0, "skipped": 0, "total": 0}
+                    )
                     sync_images_mode = os.environ.get("GCS_SYNC_IMAGES", "lazy").strip().lower()
-                    if sync_images_mode == "all" and self.inbox_dir is not None:
-                        preview_stats = self.gcs.sync_previews_to_local(self.inbox_dir)
+                    drive_only = self.drive is not None and self.drive.mode == "drive_only"
+                    gcs_names: set[str] = set()
+                    if self.gcs is not None and not drive_only:
+                        if sync_images_mode == "all" and self.inbox_dir is not None:
+                            preview_stats = self.gcs.sync_previews_to_local(self.inbox_dir)
+                        else:
+                            gcs_names = self.gcs.list_preview_names()
+                            preview_stats = {"available": len(gcs_names)}
                     else:
-                        names = self.gcs.list_preview_names()
+                        preview_stats = {"available": 0}
+
+                    drive_names: set[str] = set()
+                    if self.drive is not None:
+                        self.drive.invalidate_index()
+                        if self.drive.mode in ("fallback", "drive_only"):
+                            drive_names = self.drive.list_image_names()
+                            preview_stats["drive_available"] = len(drive_names)
+
+                    if (self.gcs is not None and sync_images_mode != "all") or (
+                        self.drive is not None and self.drive.mode in ("fallback", "drive_only")
+                    ):
+                        combined = gcs_names | drive_names
                         img_lock = self.remote_images_lock if self.remote_images_lock is not None else nullcontext()
                         with img_lock:
                             if self.remote_images is not None:
                                 self.remote_images.clear()
-                                self.remote_images.update(names)
-                        preview_stats = {"available": len(names)}
+                                self.remote_images.update(combined)
                     corpus_stats = korpus.build_corpus(self.output_dir, db_path=self.db_path)
                 self._send_json(
                     200,
                     {"synced": True, "hotovo": hotovo_stats, "previews": preview_stats, "corpus": corpus_stats},
                 )
             except Exception as exc:
-                self._send_json(503, {"error": f"Synchronizace z GCS selhala: {exc}"})
+                self._send_json(503, {"error": f"Synchronizace selhala: {exc}"})
             return
 
         try:
@@ -709,7 +877,12 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                         )
                         self.demo_aliases.clear()
                         self.demo_aliases.update(updated)
-                        stats = korpus.build_corpus(self.output_dir, db_path=self.db_path, aliases=self.demo_aliases)
+                        stats = korpus.build_corpus(
+                            self.output_dir,
+                            db_path=self.db_path,
+                            aliases=self.demo_aliases,
+                            bundles_config=self.demo_bundles,
+                        )
                         result = {
                             "ok": True,
                             "entity_type": entity_type,
@@ -735,6 +908,68 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                                 self._send_json(
                                     503,
                                     {"error": f"Alias byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
+                                )
+                                return
+                self._send_json(200, result)
+            except (ValueError, TypeError) as exc:
+                self._send_json(400, {"error": str(exc)})
+            return
+
+        if parsed.path == "/api/bundles":
+            try:
+                action = str(body.get("action") or "save").strip()
+                pages = body.get("pages")
+                if pages is not None and not isinstance(pages, list):
+                    raise ValueError("Pole 'pages' musí být seznam názvů stran.")
+                page_list = [str(p) for p in pages] if pages is not None else None
+                bundle_id = str(body.get("bundle_id") or "")
+                title = str(body.get("title") or "")
+                note = str(body.get("note") or "")
+
+                with lock_ctx:
+                    if self.demo_mode and self.demo_bundles is not None:
+                        updated_cfg, target_id = korpus.update_bundles_config(
+                            self.demo_bundles,
+                            action=action,
+                            pages=page_list,
+                            bundle_id=bundle_id,
+                            title=title,
+                            note=note,
+                        )
+                        self.demo_bundles.clear()
+                        self.demo_bundles.update(updated_cfg)
+                        stats = korpus.build_corpus(
+                            self.output_dir,
+                            db_path=self.db_path,
+                            aliases=self.demo_aliases,
+                            bundles_config=self.demo_bundles,
+                        )
+                        result = {
+                            "ok": True,
+                            "bundle_id": target_id,
+                            "config": korpus.normalize_bundles_config(self.demo_bundles),
+                            "bundles": korpus.get_bundles(self.db_path),
+                            "stats": stats,
+                            "demo": True,
+                        }
+                    else:
+                        result = korpus.save_bundle_action(
+                            self.output_dir,
+                            action=action,
+                            pages=page_list,
+                            bundle_id=bundle_id,
+                            title=title,
+                            note=note,
+                            db_path=self.db_path,
+                        )
+                        if self.gcs is not None:
+                            try:
+                                self.gcs.upload_bundles(self.output_dir)
+                                result["gcs_synced"] = True
+                            except Exception as exc:
+                                self._send_json(
+                                    503,
+                                    {"error": f"Svazek byl uložen lokálně, ale nahrání do GCS selhalo: {exc}"},
                                 )
                                 return
                 self._send_json(200, result)
@@ -825,17 +1060,20 @@ def create_web_server(
     token_verifier=None,
     ask_daily_limit: int | None = None,
     gcs: gcs_store.GcsStore | None = None,
+    drive: drive_store.DriveStore | None = None,
     demo_mode: bool | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
-    """Sestaví korpus.db, volitelně synchronizuje data z GCS a vytvoří HTTP server."""
+    """Sestaví korpus.db, volitelně synchronizuje data z GCS/Disku a vytvoří HTTP server."""
     load_dotenv()
     demo = is_demo_mode(demo_mode)
     if demo:
         cfg = auth.AuthConfig(mode=auth.AUTH_MODE_NONE)
         store = None
+        drive_client = None
     else:
         cfg = auth_config if auth_config is not None else auth.AuthConfig.from_env()
         store = gcs if gcs is not None else gcs_store.create_gcs_store_from_env()
+        drive_client = drive if drive is not None else drive_store.create_drive_store_from_env()
 
     if ask_daily_limit is not None:
         limit = int(ask_daily_limit)
@@ -848,45 +1086,65 @@ def create_web_server(
     out_resolved = output_dir.resolve()
     inbox_resolved = inbox_dir.resolve()
     remote_images: set[str] | None = None
+    gcs_names: set[str] | None = None
+    drive_only = drive_client is not None and drive_client.mode == "drive_only"
     if store is not None:
         out_resolved.mkdir(parents=True, exist_ok=True)
         inbox_resolved.mkdir(parents=True, exist_ok=True)
         store.sync_hotovo_to_local(out_resolved)
-        sync_images_mode = os.environ.get("GCS_SYNC_IMAGES", "lazy").strip().lower()
-        if sync_images_mode == "all":
-            store.sync_previews_to_local(inbox_resolved)
-        else:
-            remote_images = store.list_preview_names()
+        if not drive_only:
+            sync_images_mode = os.environ.get("GCS_SYNC_IMAGES", "lazy").strip().lower()
+            if sync_images_mode == "all":
+                store.sync_previews_to_local(inbox_resolved)
+            else:
+                gcs_names = store.list_preview_names()
+
+    drive_names: set[str] | None = None
+    if drive_client is not None:
+        inbox_resolved.mkdir(parents=True, exist_ok=True)
+        if drive_client.mode in ("fallback", "drive_only"):
+            try:
+                drive_names = drive_client.list_image_names()
+            except Exception as exc:
+                print(f"⚠ Nepodařilo se načíst index Google Disku při startu: {exc}", file=sys.stderr)
+                drive_names = set()
+
+    if gcs_names is not None or drive_names is not None:
+        remote_images = (gcs_names or set()) | (drive_names or set())
 
     demo_rag_entries: list[dict] = []
     demo_aliases: dict | None = None
+    demo_bundles: dict | None = None
     demo_tmp: tempfile.TemporaryDirectory | None = None
     public_auth_config: dict | None = None
 
     if demo:
         demo_rag_entries = _load_demo_rag(out_resolved)
         demo_aliases = korpus.load_aliases(out_resolved)
+        demo_bundles = korpus.load_bundles(out_resolved)
         demo_tmp = tempfile.TemporaryDirectory(prefix="archiv_demo_")
         db_path = Path(demo_tmp.name) / korpus.DB_FILENAME
         src_db = out_resolved / korpus.DB_FILENAME
         if src_db.is_file():
             shutil.copy2(src_db, db_path)
         else:
-            korpus.build_corpus(out_resolved, db_path=db_path, aliases=demo_aliases)
+            korpus.build_corpus(out_resolved, db_path=db_path, aliases=demo_aliases, bundles_config=demo_bundles)
         public_auth_config = {
             "mode": auth.AUTH_MODE_NONE,
             "demo": True,
             "demo_questions": [str(e.get("question") or "") for e in demo_rag_entries if e.get("question")],
             "ask_limit": limit,
+            "originals_available": False,
         }
     else:
         db_path = out_resolved / korpus.DB_FILENAME
         korpus.build_corpus(out_resolved, db_path=db_path)
-        if store is not None and cfg.mode != auth.AUTH_MODE_FIREBASE:
+        if (store is not None or drive_client is not None) and cfg.mode != auth.AUTH_MODE_FIREBASE:
             recs = load_records(out_resolved, inbox_resolved, remote_images=remote_images)
+            static_auth_cfg = {**cfg.public_config(), "originals_available": bool(drive_client is not None)}
             rejstrik.atomic_write_text(
                 out_resolved / "prohlizec.html",
-                render_page(recs, auth_config=cfg.public_config()),
+                render_page(recs, auth_config=static_auth_cfg),
                 encoding="utf-8",
             )
 
@@ -906,11 +1164,13 @@ def create_web_server(
         token_verifier=token_verifier,
         ask_limiter=ask_limiter,
         gcs=store,
+        drive=drive_client,
         remote_images=remote_images,
         remote_images_lock=remote_images_lock,
         demo_mode=demo,
         demo_rag_entries=demo_rag_entries,
         demo_aliases=demo_aliases,
+        demo_bundles=demo_bundles,
         public_auth_config=public_auth_config,
     )
     server = ThreadingHTTPServer((host, port), handler)
@@ -976,10 +1236,15 @@ def main(argv: list = None) -> int:
         try:
             auth_cfg = auth.AuthConfig.from_env()
             auth.daily_limit_from_env(auth_mode=auth_cfg.mode)
+            drive_store.create_drive_store_from_env()
         except ValueError as exc:
             print(f"✗ Chyba konfigurace: {exc}")
             return 1
-        if os.environ.get("GCS_BUCKET", "").strip() or auth_cfg.mode == auth.AUTH_MODE_FIREBASE:
+        if (
+            os.environ.get("GCS_BUCKET", "").strip()
+            or os.environ.get("GDRIVE_FOLDER_ID", "").strip()
+            or auth_cfg.mode == auth.AUTH_MODE_FIREBASE
+        ):
             args.vystup.mkdir(parents=True, exist_ok=True)
             args.inbox.mkdir(parents=True, exist_ok=True)
 

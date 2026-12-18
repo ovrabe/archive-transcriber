@@ -15,6 +15,7 @@ from pathlib import Path
 import naklady
 
 PROJECT_DIR = Path(__file__).parent
+NON_RECORD_JSON = {"aliasy.json", "svazky.json", "demo_rag.json"}
 
 CSV_HEADER = [
     "soubor",
@@ -47,7 +48,7 @@ def load_records(output_dir: Path) -> list[dict]:
     """Načte všechny platné JSON záznamy stran ze složky output_dir; cizí či rozbité přeskočí."""
     records = []
     for record_path in sorted(output_dir.glob("*.json")):
-        if record_path.name.startswith("_") or record_path.name == "aliasy.json":
+        if record_path.name.startswith("_") or record_path.name in NON_RECORD_JSON:
             continue
         try:
             record = json.loads(record_path.read_text(encoding="utf-8"))

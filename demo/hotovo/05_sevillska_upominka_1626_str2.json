@@ -1,0 +1,83 @@
+{
+  "image": "05_sevillska_upominka_1626_str2.svg",
+  "processed": "2026-12-17",
+  "gemini_model": "demo-synthetic",
+  "claude_model": "demo-synthetic",
+  "entity_model": "demo-synthetic",
+  "prompt_version": "demo-v1",
+  "language_hint": "es",
+  "context": "Sevilla, 1626, závěr upomínky (2. strana)",
+  "gemini_transcription": "Y si no llegase la libranza en Viena antes de Pentecostés,\npedirá mi procurador certificación ante el escribano mayor.\nDios guarde a Vuestras Mercedes muchos años.\nDoña Clara de Mendoza [vlastnoruční podpis]",
+  "usage": [],
+  "analysis": {
+    "corrected_transcription": "Y si no llegase la libranza en Viena antes de Pentecostés,\npedirá mi procurador certificación ante el escribano mayor.\nDios guarde a Vuestras Mercedes muchos años.\nDoña Clara de Mendoza [vlastnoruční podpis]",
+    "expanded_transcription": "Y si no llegase la libranza en Viena antes de Pentecostés,\npedirá mi procurador certificación ante el escribano mayor.\nDios guarde a Vuestras Mercedes muchos años.\nDoña Clara de Mendoza [vlastnoruční podpis]",
+    "translation_cs": "A nedorazí-li poukázka do Vídně před svatodušními svátky,\nvyžádá si můj zmocněnec potvrzení u vrchního písaře.\nBůh zachovej Vaše Milosti po mnohá léta.\nDoña Clara de Mendoza [vlastnoruční podpis]",
+    "disputed_readings": [],
+    "summary_cs": "Druhá strana upomínky Doñy Clary de Mendoza se stanovením lhůty doručení poukázky do Vídně před svatodušními svátky a s vlastnoručním podpisem.",
+    "language": "španělština",
+    "script": "humanistická kurzíva",
+    "document_type": "upomínka",
+    "continuity": "konec",
+    "visible_archival_data": {
+      "archive_stamp": "DEMO-ES-05",
+      "call_number": "Karton II",
+      "folio": "fol. 19v"
+    },
+    "physical_features": {
+      "document_form": "opis",
+      "autograph_signature": "ano",
+      "hands_count": 1,
+      "other_features": "závěr dopisu a podpis na rubu listu"
+    },
+    "photo_quality": {
+      "readability": "dobrá",
+      "issues": [],
+      "note": ""
+    }
+  },
+  "entities": {
+    "document_date": {
+      "as_written": "",
+      "normalized": "",
+      "meaning": "",
+      "quote": "",
+      "uncertain": false
+    },
+    "place_of_issue": {
+      "name_as_written": "",
+      "name_modern": "",
+      "role": "místo vydání",
+      "quote": "",
+      "uncertain": false
+    },
+    "persons": [
+      {
+        "name_as_written": "Doña Clara de Mendoza",
+        "name_normalized": "Clara de Mendoza",
+        "role": "pisatel",
+        "title_or_function": "věřitelka",
+        "quote": "Doña Clara de Mendoza [vlastnoruční podpis]",
+        "uncertain": false
+      }
+    ],
+    "places": [
+      {
+        "name_as_written": "Viena",
+        "name_modern": "Vídeň",
+        "role": "zmíněné",
+        "quote": "en Viena",
+        "uncertain": false
+      }
+    ],
+    "organizations": [],
+    "dates_mentioned": [],
+    "amounts": [],
+    "topics": [
+      "upomínka",
+      "lhůta",
+      "dálkový obchod"
+    ],
+    "relations": []
+  }
+}

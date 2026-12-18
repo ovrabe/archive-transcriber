@@ -21,7 +21,8 @@ import rejstrik
 PROJECT_DIR = Path(__file__).parent
 DB_FILENAME = "korpus.db"
 ALIASES_FILENAME = "aliasy.json"
-SCHEMA_VERSION = "3"
+BUNDLES_FILENAME = "svazky.json"
+SCHEMA_VERSION = "4"
 ENTITY_TYPES = ("person", "place", "organization")
 MAX_COOCCURRENCE_ENTITIES = 40
 
@@ -246,6 +247,427 @@ def add_alias(
     }
 
 
+def _natural_image_key(image: str) -> tuple:
+    """Přirozený klíč řazení názvů souborů (např. str_2 < str_10)."""
+    text = str(image or "")
+    stem = Path(text).stem
+    parts = re.split(r"(\d+)", fold_text(stem))
+    tokens = tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p)
+    return (tokens, text.lower(), text)
+
+
+def _empty_bundles() -> dict:
+    return {"version": 1, "groups": [], "unlinked": []}
+
+
+def normalize_bundles_config(raw: dict | None) -> dict:
+    """Vyčistí a validuje konfiguraci svazků (svazky.json) bez duplicit a prázdných skupin."""
+    if raw is None:
+        return _empty_bundles()
+    if not isinstance(raw, dict):
+        raise ValueError(f"{BUNDLES_FILENAME} musí obsahovat JSON objekt.")
+
+    cleaned_groups: list[dict] = []
+    seen_ids: set[str] = set()
+    seen_pages_in_groups: set[str] = set()
+
+    raw_groups = raw.get("groups") or []
+    if not isinstance(raw_groups, list):
+        raise ValueError(f"{BUNDLES_FILENAME}: pole 'groups' musí být seznam.")
+
+    for item in raw_groups:
+        if not isinstance(item, dict):
+            continue
+        raw_pages = item.get("pages") or []
+        if not isinstance(raw_pages, list):
+            continue
+        pages: list[str] = []
+        for p in raw_pages:
+            pc = clean_text(p)
+            if not pc or pc in seen_pages_in_groups or pc in pages:
+                continue
+            pages.append(pc)
+        if len(pages) < 2:
+            continue
+
+        seen_pages_in_groups.update(pages)
+        gid = clean_text(item.get("id"))
+        if not gid or gid.startswith(("auto:", "page:")) or gid in seen_ids:
+            base_gid = f"svazek-{hashlib.sha1(chr(10).join(pages).encode('utf-8')).hexdigest()[:10]}"
+            gid = base_gid
+            suffix = 2
+            while gid in seen_ids:
+                gid = f"{base_gid}-{suffix}"
+                suffix += 1
+        seen_ids.add(gid)
+        cleaned_groups.append(
+            {
+                "id": gid,
+                "title": clean_text(item.get("title")),
+                "pages": pages,
+                "note": clean_text(item.get("note")),
+            }
+        )
+
+    raw_unlinked = raw.get("unlinked") or []
+    if not isinstance(raw_unlinked, list):
+        raise ValueError(f"{BUNDLES_FILENAME}: pole 'unlinked' musí být seznam.")
+    unlinked_set: set[str] = set()
+    for p in raw_unlinked:
+        pc = clean_text(p)
+        if pc and pc not in seen_pages_in_groups:
+            unlinked_set.add(pc)
+
+    return {
+        "version": 1,
+        "groups": cleaned_groups,
+        "unlinked": sorted(unlinked_set, key=_natural_image_key),
+    }
+
+
+def load_bundles(output_dir: Path) -> dict:
+    """Načte hotovo/svazky.json (pokud neexistuje, vrátí prázdnou konfiguraci)."""
+    path = Path(output_dir) / BUNDLES_FILENAME
+    if not path.exists():
+        return _empty_bundles()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Neplatný JSON v {path.name}: {exc}") from exc
+    return normalize_bundles_config(raw)
+
+
+def save_bundles(output_dir: Path, config: dict) -> Path:
+    """Uloží hotovo/svazky.json atomicky v kanonickém tvaru."""
+    normalized = normalize_bundles_config(config)
+    path = Path(output_dir) / BUNDLES_FILENAME
+    rejstrik.atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def update_bundles_config(
+    config: dict,
+    *,
+    action: str,
+    pages: list[str] | None = None,
+    bundle_id: str = "",
+    title: str = "",
+    note: str = "",
+) -> tuple[dict, str]:
+    """Upraví konfiguraci svazků čistě v paměti podle akce ('save', 'unlink', 'reset_auto')."""
+    cfg = normalize_bundles_config(config)
+    pages_clean: list[str] = []
+    for p in pages or []:
+        pc = clean_text(p)
+        if pc and pc not in pages_clean:
+            pages_clean.append(pc)
+    bid = clean_text(bundle_id)
+    title_clean = clean_text(title)
+    note_clean = clean_text(note)
+
+    if action == "save":
+        if len(pages_clean) < 2:
+            raise ValueError("Svazek musí obsahovat alespoň 2 různé strany.")
+        page_set = set(pages_clean)
+        remaining_groups = []
+        insert_idx = None
+        for grp in cfg["groups"]:
+            is_target = bool(bid) and grp["id"] == bid
+            filtered = [p for p in grp["pages"] if p not in page_set]
+            if is_target:
+                insert_idx = len(remaining_groups)
+                continue
+            if len(filtered) >= 2:
+                remaining_groups.append({**grp, "pages": filtered})
+
+        used_ids = {g["id"] for g in remaining_groups}
+        if bid and not bid.startswith(("auto:", "page:")) and bid not in used_ids:
+            target_id = bid
+        else:
+            base_id = f"svazek-{hashlib.sha1(chr(10).join(pages_clean).encode('utf-8')).hexdigest()[:10]}"
+            target_id = base_id
+            suffix = 2
+            while target_id in used_ids:
+                target_id = f"{base_id}-{suffix}"
+                suffix += 1
+
+        new_group = {"id": target_id, "title": title_clean, "pages": pages_clean, "note": note_clean}
+        if insert_idx is not None:
+            remaining_groups.insert(insert_idx, new_group)
+        else:
+            remaining_groups.append(new_group)
+        new_unlinked = [p for p in cfg["unlinked"] if p not in page_set]
+        return normalize_bundles_config({"version": 1, "groups": remaining_groups, "unlinked": new_unlinked}), target_id
+
+    if action == "unlink":
+        affected: set[str] = set(pages_clean)
+        remaining_groups = []
+        for grp in cfg["groups"]:
+            if bid and grp["id"] == bid:
+                affected.update(grp["pages"])
+                continue
+            if affected and any(p in affected for p in grp["pages"]):
+                filtered = [p for p in grp["pages"] if p not in affected]
+                if len(filtered) >= 2:
+                    remaining_groups.append({**grp, "pages": filtered})
+                else:
+                    affected.update(grp["pages"])
+                continue
+            remaining_groups.append(grp)
+        if not affected:
+            raise ValueError("Vyberte svazek nebo alespoň jednu stranu k rozpojení.")
+        new_unlinked = list(set(cfg["unlinked"]) | affected)
+        return normalize_bundles_config({"version": 1, "groups": remaining_groups, "unlinked": new_unlinked}), ""
+
+    if action == "reset_auto":
+        if pages_clean:
+            reset_set = set(pages_clean)
+            new_unlinked = [p for p in cfg["unlinked"] if p not in reset_set]
+        else:
+            new_unlinked = []
+        return normalize_bundles_config({"version": 1, "groups": cfg["groups"], "unlinked": new_unlinked}), ""
+
+    raise ValueError(f"Neznámá akce pro svazky: {action}")
+
+
+def resolve_bundles(
+    records: list[dict],
+    bundles_config: dict | None = None,
+    *,
+    alias_lookup: dict | None = None,
+) -> tuple[list[dict], dict[str, dict]]:
+    """Deterministicky seskupí strany do svazků (ruční `svazky.json` > auto `continuity` > samostatné)."""
+    cfg = normalize_bundles_config(bundles_config)
+    record_by_image: dict[str, dict] = {}
+    for rec in records:
+        img = str(rec.get("image") or "")
+        if img and img not in record_by_image:
+            record_by_image[img] = rec
+
+    assigned: set[str] = set()
+    raw_groups: list[tuple[str, str, str, list[dict], str]] = []
+
+    # 1. Ruční svazky ze svazky.json
+    for grp in cfg["groups"]:
+        page_recs = []
+        for img in grp["pages"]:
+            rec = record_by_image.get(img)
+            if rec is not None and img not in assigned:
+                page_recs.append(rec)
+        if len(page_recs) >= 2:
+            for rec in page_recs:
+                assigned.add(str(rec["image"]))
+            raw_groups.append((grp["id"], "manual", grp["title"], page_recs, grp["note"]))
+
+    # 2. Automatické spojení sousedících stran podle continuity
+    unlinked_set = set(cfg["unlinked"])
+    auto_candidates = sorted(
+        (rec for img, rec in record_by_image.items() if img not in assigned and img not in unlinked_set),
+        key=lambda r: _natural_image_key(str(r["image"])),
+    )
+
+    def _flush_auto(run: list[dict]) -> None:
+        if len(run) < 2:
+            return
+        imgs = [str(r["image"]) for r in run]
+        for img in imgs:
+            assigned.add(img)
+        auto_id = f"auto:{hashlib.sha1(chr(10).join(imgs).encode('utf-8')).hexdigest()[:12]}"
+        raw_groups.append((auto_id, "auto", "", list(run), ""))
+
+    current_run: list[dict] = []
+    for rec in auto_candidates:
+        curr_a = rec.get("analysis") or {}
+        curr_cont = clean_text(curr_a.get("continuity"))
+        if not current_run:
+            if curr_cont in ("začátek", "pokračování"):
+                current_run = [rec]
+            continue
+
+        prev = current_run[-1]
+        prev_a = prev.get("analysis") or {}
+        prev_cont = clean_text(prev_a.get("continuity"))
+        prev_lang = fold_text(prev_a.get("language"))
+        curr_lang = fold_text(curr_a.get("language"))
+        prev_call = fold_text((prev_a.get("visible_archival_data") or {}).get("call_number"))
+        curr_call = fold_text((curr_a.get("visible_archival_data") or {}).get("call_number"))
+
+        can_merge = (
+            prev_cont in ("začátek", "pokračování")
+            and curr_cont in ("pokračování", "konec")
+            and not (prev_lang and curr_lang and prev_lang != curr_lang)
+            and not (prev_call and curr_call and prev_call != curr_call)
+        )
+        if can_merge:
+            current_run.append(rec)
+            if curr_cont == "konec":
+                _flush_auto(current_run)
+                current_run = []
+        else:
+            _flush_auto(current_run)
+            current_run = [rec] if curr_cont in ("začátek", "pokračování") else []
+    _flush_auto(current_run)
+
+    # 3. Samostatné 1stránkové listiny
+    for img, rec in sorted(record_by_image.items(), key=lambda kv: _natural_image_key(kv[0])):
+        if img not in assigned:
+            raw_groups.append((f"page:{img}", "single", "", [rec], ""))
+
+    bundles_out: list[dict] = []
+    for bid, source, custom_title, page_recs, note in raw_groups:
+        pages = [str(r["image"]) for r in page_recs]
+        doc_date_raw = ""
+        doc_date_iso = ""
+        for r in page_recs:
+            dd = (r.get("entities") or {}).get("document_date") or {}
+            if clean_text(dd.get("normalized")):
+                doc_date_iso = clean_text(dd.get("normalized"))
+                doc_date_raw = clean_text(dd.get("as_written"))
+                break
+        if not doc_date_iso and not doc_date_raw:
+            for r in page_recs:
+                dd = (r.get("entities") or {}).get("document_date") or {}
+                if clean_text(dd.get("as_written")):
+                    doc_date_raw = clean_text(dd.get("as_written"))
+                    break
+        doc_year = extract_year(doc_date_iso)
+
+        poi_raw = ""
+        poi_canon = ""
+        for r in page_recs:
+            ip = (r.get("entities") or {}).get("place_of_issue") or {}
+            r_raw = clean_text(ip.get("name_as_written"))
+            r_mod = clean_text(ip.get("name_modern"))
+            if r_raw or r_mod:
+                poi_raw = r_raw
+                if alias_lookup is not None:
+                    poi_canon = resolve_alias("place", r_mod or r_raw, r_raw, alias_lookup)
+                else:
+                    poi_canon = r_mod or r_raw
+                break
+
+        language = next(
+            (clean_text((r.get("analysis") or {}).get("language")) for r in page_recs if clean_text((r.get("analysis") or {}).get("language"))),
+            "",
+        )
+        document_type = next(
+            (clean_text((r.get("analysis") or {}).get("document_type")) for r in page_recs if clean_text((r.get("analysis") or {}).get("document_type"))),
+            "",
+        )
+
+        writer = ""
+        for r in page_recs:
+            for p in (r.get("entities") or {}).get("persons") or []:
+                if clean_text(p.get("role")) == "pisatel":
+                    w_norm = clean_text(p.get("name_normalized"))
+                    w_raw = clean_text(p.get("name_as_written"))
+                    if w_norm or w_raw:
+                        writer = (
+                            resolve_alias("person", w_norm or w_raw, w_raw, alias_lookup)
+                            if alias_lookup is not None
+                            else (w_norm or w_raw)
+                        )
+                        break
+            if writer:
+                break
+
+        if len(page_recs) == 1:
+            summary_cs = str((page_recs[0].get("analysis") or {}).get("summary_cs") or "").strip()
+        else:
+            summary_parts = []
+            for idx, r in enumerate(page_recs, start=1):
+                s = str((r.get("analysis") or {}).get("summary_cs") or "").strip()
+                if s:
+                    summary_parts.append((idx, s))
+            if len(summary_parts) == 1:
+                summary_cs = summary_parts[0][1]
+            else:
+                summary_cs = "\n".join(f"[s. {idx}] {s}" for idx, s in summary_parts)
+
+        title = custom_title
+        if not title:
+            if document_type and writer:
+                title = f"{document_type} – {writer}"
+            elif document_type:
+                title = document_type
+            else:
+                title = pages[0]
+
+        bundles_out.append(
+            {
+                "id": bid,
+                "title": title,
+                "source": source,
+                "page_count": len(pages),
+                "pages": pages,
+                "note": note,
+                "doc_date_raw": doc_date_raw,
+                "doc_date_iso": doc_date_iso,
+                "doc_year": doc_year,
+                "place_of_issue_raw": poi_raw,
+                "place_of_issue_canonical": poi_canon,
+                "language": language,
+                "document_type": document_type,
+                "summary_cs": summary_cs,
+            }
+        )
+
+    bundles_out.sort(key=lambda b: (b["doc_date_iso"] or "9999", _natural_image_key(b["pages"][0])))
+
+    page_meta_by_image: dict[str, dict] = {}
+    for b in bundles_out:
+        for idx, img in enumerate(b["pages"], start=1):
+            page_meta_by_image[img] = {
+                "bundle_id": b["id"],
+                "bundle_title": b["title"],
+                "bundle_source": b["source"],
+                "bundle_note": b["note"],
+                "page_order": idx,
+                "page_count": b["page_count"],
+                "bundle_pages": list(b["pages"]),
+                "bundle_date_raw": b["doc_date_raw"],
+                "bundle_date_iso": b["doc_date_iso"],
+                "bundle_year": b["doc_year"],
+                "bundle_place": b["place_of_issue_canonical"],
+            }
+
+    return bundles_out, page_meta_by_image
+
+
+def save_bundle_action(
+    output_dir: Path,
+    *,
+    action: str,
+    pages: list[str] | None = None,
+    bundle_id: str = "",
+    title: str = "",
+    note: str = "",
+    db_path: Path | None = None,
+    aliases: dict | None = None,
+) -> dict:
+    """Provede úpravu svazky.json a přestaví korpus.db."""
+    output_dir = Path(output_dir)
+    current_cfg = load_bundles(output_dir)
+    updated_cfg, target_id = update_bundles_config(
+        current_cfg,
+        action=action,
+        pages=pages,
+        bundle_id=bundle_id,
+        title=title,
+        note=note,
+    )
+    save_bundles(output_dir, updated_cfg)
+    stats = build_corpus(output_dir, db_path=db_path, aliases=aliases, bundles_config=updated_cfg)
+    resolved_db = Path(stats["db_path"])
+    return {
+        "ok": True,
+        "bundle_id": target_id,
+        "config": updated_cfg,
+        "bundles": get_bundles(resolved_db),
+        "stats": stats,
+    }
+
+
 def _create_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -256,10 +678,27 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             value TEXT NOT NULL
         );
 
+        CREATE TABLE bundles (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            source TEXT NOT NULL CHECK(source IN ('manual', 'auto', 'single')),
+            page_count INTEGER NOT NULL,
+            doc_date_raw TEXT NOT NULL,
+            doc_date_iso TEXT NOT NULL,
+            doc_year INTEGER,
+            place_of_issue_canonical TEXT NOT NULL,
+            language TEXT NOT NULL,
+            document_type TEXT NOT NULL,
+            summary_cs TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT ''
+        );
+
         CREATE TABLE documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             image TEXT UNIQUE NOT NULL,
             stem TEXT NOT NULL,
+            bundle_id TEXT NOT NULL REFERENCES bundles(id),
+            page_order INTEGER NOT NULL DEFAULT 1,
             processed TEXT NOT NULL,
             language TEXT NOT NULL,
             language_folded TEXT NOT NULL,
@@ -282,6 +721,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             readability TEXT NOT NULL,
             disputed_count INTEGER NOT NULL
         );
+        CREATE INDEX idx_documents_bundle ON documents(bundle_id, page_order);
 
         CREATE TABLE entities (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -550,7 +990,13 @@ def _load_embedding_cache(db_path: Path) -> dict[str, tuple[bytes, str, int]]:
         conn.close()
 
 
-def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict | None = None) -> dict:
+def build_corpus(
+    output_dir: Path,
+    db_path: Path | None = None,
+    *,
+    aliases: dict | None = None,
+    bundles_config: dict | None = None,
+) -> dict:
     """Idempotentně sestaví SQLite databázi korpus.db ze všech *.json v output_dir."""
     output_dir = Path(output_dir)
     db_path = Path(db_path) if db_path is not None else (output_dir / DB_FILENAME)
@@ -560,6 +1006,9 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
     aliases = aliases if aliases is not None else load_aliases(output_dir)
     alias_lookup = _build_alias_lookup(aliases)
     aliases_count = sum(len(aliases.get(t) or {}) for t in ENTITY_TYPES) + len(aliases.get("_flat") or {})
+
+    bundles_cfg = normalize_bundles_config(bundles_config) if bundles_config is not None else load_bundles(output_dir)
+    bundles_list, page_meta = resolve_bundles(records, bundles_cfg, alias_lookup=alias_lookup)
 
     embedding_cache = _load_embedding_cache(db_path)
 
@@ -572,10 +1021,37 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
         conn = sqlite3.connect(tmp_path)
         try:
             _create_schema(conn)
+            for bundle in bundles_list:
+                conn.execute(
+                    """
+                    INSERT INTO bundles (
+                        id, title, source, page_count, doc_date_raw, doc_date_iso, doc_year,
+                        place_of_issue_canonical, language, document_type, summary_cs, note
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        bundle["id"],
+                        bundle["title"],
+                        bundle["source"],
+                        bundle["page_count"],
+                        bundle["doc_date_raw"],
+                        bundle["doc_date_iso"],
+                        bundle["doc_year"],
+                        bundle["place_of_issue_canonical"],
+                        bundle["language"],
+                        bundle["document_type"],
+                        bundle["summary_cs"],
+                        bundle["note"],
+                    ),
+                )
+
+            page_pa_info: dict[str, tuple[int, dict, dict, set[tuple[str, str]]]] = {}
+
             for record in records:
                 image = str(record.get("image") or "")
                 if not image:
                     continue
+                bmeta = page_meta[image]
                 stem = Path(image).stem
                 analysis = record.get("analysis") or {}
                 entities = record.get("entities") or {}
@@ -601,16 +1077,18 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
                 cur = conn.execute(
                     """
                     INSERT INTO documents (
-                        image, stem, processed, language, language_folded, script, document_type, continuity,
+                        image, stem, bundle_id, page_order, processed, language, language_folded, script, document_type, continuity,
                         summary_cs, corrected_transcription, expanded_transcription, translation_cs,
                         doc_date_raw, doc_date_iso, doc_year, doc_date_uncertain,
                         place_of_issue_raw, place_of_issue_canonical,
                         archive_stamp, call_number, folio, readability, disputed_count
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         image,
                         stem,
+                        bmeta["bundle_id"],
+                        bmeta["page_order"],
                         clean_text(record.get("processed")),
                         language,
                         fold_text(language),
@@ -887,6 +1365,7 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
                     )
                     direct_pairs.add(frozenset([(stype, sfold), (ttype, tfold)]))
 
+                intra_pa_pairs: set[tuple[str, str]] = set()
                 for w_fold, (w_name, w_quote) in writers.items():
                     for r_fold, (r_name, r_quote) in recipients.items():
                         if w_fold == r_fold:
@@ -898,6 +1377,8 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
                             _join_quotes(w_quote, r_quote),
                         )
                         direct_pairs.add(frozenset([("person", w_fold), ("person", r_fold)]))
+                        intra_pa_pairs.add((w_fold, r_fold))
+                page_pa_info[image] = (doc_id, dict(writers), dict(recipients), intra_pa_pairs)
 
                 if poi_canon:
                     poi_fold = fold_text(poi_canon)
@@ -980,12 +1461,59 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
                     )
                     counts["chunks"] += 1
 
+            # Křížové hrany pisatel → adresát napříč stranami téhož svazku
+            for bundle in bundles_list:
+                if bundle["page_count"] <= 1:
+                    continue
+                b_writers: dict[str, tuple[str, str]] = {}
+                b_recipients: dict[str, tuple[str, str]] = {}
+                existing_pa: set[tuple[str, str]] = set()
+                first_doc_id = None
+                for img in bundle["pages"]:
+                    info = page_pa_info.get(img)
+                    if info is None:
+                        continue
+                    d_id, ws, rs, intra = info
+                    if first_doc_id is None:
+                        first_doc_id = d_id
+                    for k, v in ws.items():
+                        if k not in b_writers:
+                            b_writers[k] = v
+                    for k, v in rs.items():
+                        if k not in b_recipients:
+                            b_recipients[k] = v
+                    existing_pa.update(intra)
+                if first_doc_id is None:
+                    continue
+                for w_fold, (w_name, w_quote) in b_writers.items():
+                    for r_fold, (r_name, r_quote) in b_recipients.items():
+                        if w_fold == r_fold or (w_fold, r_fold) in existing_pa:
+                            continue
+                        conn.execute(
+                            """
+                            INSERT INTO edges (
+                                document_id, source_type, source_name, source_folded,
+                                target_type, target_name, target_folded, relation,
+                                predicate, predicate_folded, quote, uncertain
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                first_doc_id, "person", w_name, w_fold,
+                                "person", r_name, r_fold, "pisatel_adresat",
+                                "", "", _join_quotes(w_quote, r_quote), 0,
+                            ),
+                        )
+                        counts["edges"] += 1
+                        existing_pa.add((w_fold, r_fold))
+
+            multipage_bundles = sum(1 for b in bundles_list if b["page_count"] > 1)
             conn.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?)",
                 [
                     ("schema_version", SCHEMA_VERSION),
                     ("built_at", datetime.now(timezone.utc).isoformat()),
                     ("aliases_count", str(aliases_count)),
+                    ("bundles_count", str(multipage_bundles)),
                 ],
             )
             conn.commit()
@@ -996,7 +1524,13 @@ def build_corpus(output_dir: Path, db_path: Path | None = None, *, aliases: dict
         tmp_path.unlink(missing_ok=True)
         raise
 
-    return {**counts, "aliases": aliases_count, "db_path": str(db_path)}
+    return {
+        **counts,
+        "aliases": aliases_count,
+        "bundles": len(bundles_list),
+        "multipage_bundles": multipage_bundles,
+        "db_path": str(db_path),
+    }
 
 
 def _connect_readonly(db_path: Path) -> sqlite3.Connection:
@@ -1045,9 +1579,17 @@ def _make_snippet(doc_row: sqlite3.Row, query: str) -> str:
     return summary or clean_text(doc_row["translation_cs"])[:180]
 
 
-def _doc_filter_sql(lang: str = "", doc_type: str = "", year_from: int | None = None, year_to: int | None = None):
+def _doc_filter_sql(
+    lang: str = "",
+    doc_type: str = "",
+    year_from: int | None = None,
+    year_to: int | None = None,
+    *,
+    use_bundle_year: bool = False,
+):
     clauses = []
     params = []
+    year_expr = "COALESCE(d.doc_year, b.doc_year)" if use_bundle_year else "d.doc_year"
     if lang:
         clauses.append("d.language = ?")
         params.append(lang)
@@ -1055,10 +1597,10 @@ def _doc_filter_sql(lang: str = "", doc_type: str = "", year_from: int | None = 
         clauses.append("d.document_type = ?")
         params.append(doc_type)
     if year_from is not None:
-        clauses.append("d.doc_year IS NOT NULL AND d.doc_year >= ?")
+        clauses.append(f"{year_expr} IS NOT NULL AND {year_expr} >= ?")
         params.append(year_from)
     if year_to is not None:
-        clauses.append("d.doc_year IS NOT NULL AND d.doc_year <= ?")
+        clauses.append(f"{year_expr} IS NOT NULL AND {year_expr} <= ?")
         params.append(year_to)
     return (" AND ".join(clauses) if clauses else "1=1"), params
 
@@ -1074,27 +1616,35 @@ def search_corpus(
 ) -> dict:
     """Vyhledá listiny v korpus.db pomocí FTS5 bez diakritiky a volitelných filtrů."""
     limit = max(1, min(int(limit), 500))
-    where_sql, params = _doc_filter_sql(lang=lang, doc_type=doc_type, year_from=year_from, year_to=year_to)
+    where_sql, params = _doc_filter_sql(
+        lang=lang, doc_type=doc_type, year_from=year_from, year_to=year_to, use_bundle_year=True
+    )
     fts_expr = fts_query(query)
 
     conn = _connect_readonly(db_path)
     try:
         if fts_expr:
             sql = f"""
-                SELECT d.*, bm25(documents_fts) AS rank
+                SELECT d.*, b.title AS bundle_title, b.source AS bundle_source,
+                       b.page_count AS page_count, b.doc_year AS bundle_year,
+                       bm25(documents_fts) AS rank
                 FROM documents_fts
                 JOIN documents d ON d.image = documents_fts.image
+                JOIN bundles b ON b.id = d.bundle_id
                 WHERE documents_fts MATCH ? AND {where_sql}
-                ORDER BY rank ASC, COALESCE(NULLIF(d.doc_date_iso, ''), '9999') ASC, d.image ASC
+                ORDER BY rank ASC, COALESCE(NULLIF(d.doc_date_iso, ''), NULLIF(b.doc_date_iso, ''), '9999') ASC, d.image ASC
                 LIMIT ?
             """
             rows = conn.execute(sql, [fts_expr, *params, limit]).fetchall()
         else:
             sql = f"""
-                SELECT d.*, 0.0 AS rank
+                SELECT d.*, b.title AS bundle_title, b.source AS bundle_source,
+                       b.page_count AS page_count, b.doc_year AS bundle_year,
+                       0.0 AS rank
                 FROM documents d
+                JOIN bundles b ON b.id = d.bundle_id
                 WHERE {where_sql}
-                ORDER BY COALESCE(NULLIF(d.doc_date_iso, ''), '9999') ASC, d.image ASC
+                ORDER BY COALESCE(NULLIF(d.doc_date_iso, ''), NULLIF(b.doc_date_iso, ''), '9999') ASC, d.image ASC
                 LIMIT ?
             """
             rows = conn.execute(sql, [*params, limit]).fetchall()
@@ -1111,6 +1661,11 @@ def search_corpus(
                 "summary_cs": r["summary_cs"],
                 "snippet": _make_snippet(r, query),
                 "score": round(float(r["rank"]), 4),
+                "bundle_id": r["bundle_id"],
+                "bundle_title": r["bundle_title"],
+                "bundle_source": r["bundle_source"],
+                "page_order": r["page_order"],
+                "page_count": r["page_count"],
             }
             for r in rows
         ]
@@ -1141,7 +1696,9 @@ def get_graph(
     pred_filter = fold_text(predicate)
     min_weight = max(1, int(min_weight))
     limit_edges = max(1, min(int(limit_edges), 1000))
-    where_sql, params = _doc_filter_sql(lang=lang, year_from=year_from, year_to=year_to)
+    where_sql, params = _doc_filter_sql(
+        lang=lang, year_from=year_from, year_to=year_to, use_bundle_year=True
+    )
 
     conn = _connect_readonly(db_path)
     try:
@@ -1149,13 +1706,20 @@ def get_graph(
             r[0] for r in conn.execute("SELECT DISTINCT language FROM documents WHERE language != '' ORDER BY language")
         ]
         year_bounds = conn.execute(
-            "SELECT MIN(doc_year) AS min_y, MAX(doc_year) AS max_y, COUNT(*) AS total, "
-            "SUM(CASE WHEN doc_year IS NULL THEN 1 ELSE 0 END) AS undated FROM documents"
+            "SELECT MIN(COALESCE(d.doc_year, b.doc_year)) AS min_y, "
+            "MAX(COALESCE(d.doc_year, b.doc_year)) AS max_y, COUNT(*) AS total, "
+            "SUM(CASE WHEN COALESCE(d.doc_year, b.doc_year) IS NULL THEN 1 ELSE 0 END) AS undated "
+            "FROM documents d JOIN bundles b ON b.id = d.bundle_id"
         ).fetchone()
         alias_row = conn.execute("SELECT value FROM meta WHERE key = 'aliases_count'").fetchone()
         aliases_count = int(alias_row["value"]) if alias_row else 0
 
-        docs = conn.execute(f"SELECT * FROM documents d WHERE {where_sql}", params).fetchall()
+        docs = conn.execute(
+            f"SELECT d.*, b.title AS bundle_title, b.source AS bundle_source, "
+            f"b.page_count AS page_count, b.doc_year AS bundle_year "
+            f"FROM documents d JOIN bundles b ON b.id = d.bundle_id WHERE {where_sql}",
+            params,
+        ).fetchall()
         doc_by_id = {d["id"]: d for d in docs}
         if not doc_by_id:
             return {
@@ -1221,6 +1785,10 @@ def get_graph(
                         "summary_cs": doc["summary_cs"],
                         "role": er["role"],
                         "quote": er["quote"],
+                        "bundle_id": doc["bundle_id"],
+                        "bundle_title": doc["bundle_title"],
+                        "page_order": doc["page_order"],
+                        "page_count": doc["page_count"],
                     }
                 )
 
@@ -1246,6 +1814,10 @@ def get_graph(
                             "summary_cs": doc["summary_cs"],
                             "role": "listina",
                             "quote": "",
+                            "bundle_id": doc["bundle_id"],
+                            "bundle_title": doc["bundle_title"],
+                            "page_order": doc["page_order"],
+                            "page_count": doc["page_count"],
                         }
                     ],
                     "_seen_docs": {doc["id"]},
@@ -1315,6 +1887,10 @@ def get_graph(
                     "predicate": pred_clean,
                     "quote": er["quote"],
                     "uncertain": er_uncertain,
+                    "bundle_id": doc["bundle_id"],
+                    "bundle_title": doc["bundle_title"],
+                    "page_order": doc["page_order"],
+                    "page_count": doc["page_count"],
                 }
                 edge["_seen_docs"][doc["id"]] = doc_entry
                 edge["documents"].append(doc_entry)
@@ -1436,7 +2012,13 @@ def get_timeline(
             doc_where.append("d.language = ?")
             doc_params.append(lang)
         doc_where_sql = " AND ".join(doc_where) if doc_where else "1=1"
-        docs = conn.execute(f"SELECT * FROM documents d WHERE {doc_where_sql}", doc_params).fetchall()
+        docs = conn.execute(
+            f"SELECT d.*, b.title AS bundle_title, b.source AS bundle_source, "
+            f"b.page_count AS page_count, b.doc_year AS bundle_year, "
+            f"b.doc_date_iso AS bundle_date_iso, b.place_of_issue_canonical AS bundle_place "
+            f"FROM documents d JOIN bundles b ON b.id = d.bundle_id WHERE {doc_where_sql}",
+            doc_params,
+        ).fetchall()
         doc_by_id = {d["id"]: d for d in docs}
 
         if not doc_by_id:
@@ -1483,7 +2065,9 @@ def get_timeline(
         year_counts = defaultdict(lambda: {"document_dates": 0, "mentioned_dates": 0})
         for dr in date_rows:
             doc = doc_by_id[dr["document_id"]]
-            ev_year = dr["year"] if dr["year"] is not None else doc["doc_year"]
+            ev_year = dr["year"] if dr["year"] is not None else (
+                doc["doc_year"] if doc["doc_year"] is not None else doc["bundle_year"]
+            )
             if year_from is not None and (ev_year is None or ev_year < year_from):
                 continue
             if year_to is not None and (ev_year is None or ev_year > year_to):
@@ -1509,6 +2093,10 @@ def get_timeline(
                     "place_of_issue": doc["place_of_issue_canonical"],
                     "summary_cs": doc["summary_cs"],
                     "persons": persons_by_doc[doc["id"]],
+                    "bundle_id": doc["bundle_id"],
+                    "bundle_title": doc["bundle_title"],
+                    "page_order": doc["page_order"],
+                    "page_count": doc["page_count"],
                 }
             )
         events.sort(
@@ -1535,7 +2123,7 @@ def get_timeline(
 
         for ar in amount_rows:
             doc = doc_by_id[ar["document_id"]]
-            doc_year = doc["doc_year"]
+            doc_year = doc["doc_year"] if doc["doc_year"] is not None else doc["bundle_year"]
             if year_from is not None and (doc_year is None or doc_year < year_from):
                 continue
             if year_to is not None and (doc_year is None or doc_year > year_to):
@@ -1546,7 +2134,11 @@ def get_timeline(
             curr_label = ar["currency"] or "(neuvedeno)"
             val = ar["value"]
             doc_persons = persons_by_doc[doc["id"]]
-            doc_place = doc["place_of_issue_canonical"] or (places_by_doc[doc["id"]][0] if places_by_doc[doc["id"]] else "(neuvedeno)")
+            doc_place = (
+                doc["place_of_issue_canonical"]
+                or doc["bundle_place"]
+                or (places_by_doc[doc["id"]][0] if places_by_doc[doc["id"]] else "(neuvedeno)")
+            )
 
             amounts.append(
                 {
@@ -1560,10 +2152,14 @@ def get_timeline(
                     "document_type": doc["document_type"],
                     "language": doc["language"],
                     "doc_date_raw": doc["doc_date_raw"],
-                    "doc_date_iso": doc["doc_date_iso"],
+                    "doc_date_iso": doc["doc_date_iso"] or doc["bundle_date_iso"],
                     "doc_year": doc_year,
-                    "place_of_issue": doc["place_of_issue_canonical"],
+                    "place_of_issue": doc["place_of_issue_canonical"] or doc["bundle_place"],
                     "persons": doc_persons,
+                    "bundle_id": doc["bundle_id"],
+                    "bundle_title": doc["bundle_title"],
+                    "page_order": doc["page_order"],
+                    "page_count": doc["page_count"],
                 }
             )
 
@@ -1647,6 +2243,56 @@ def get_timeline(
             "max_year": year_bounds["max_y"],
         },
     }
+
+
+def get_bundles(db_path: Path) -> list[dict]:
+    """Vrátí seznam všech logických svazků (listin) z korpus.db včetně seřazených stran."""
+    conn = _connect_readonly(db_path)
+    try:
+        bundle_rows = conn.execute("SELECT * FROM bundles").fetchall()
+        doc_rows = conn.execute(
+            "SELECT bundle_id, page_order, image, continuity, folio, doc_date_iso, doc_date_raw "
+            "FROM documents ORDER BY bundle_id ASC, page_order ASC, image ASC"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    pages_by_bundle: dict[str, list[dict]] = defaultdict(list)
+    for dr in doc_rows:
+        pages_by_bundle[dr["bundle_id"]].append(
+            {
+                "image": dr["image"],
+                "page_order": dr["page_order"],
+                "continuity": dr["continuity"],
+                "folio": dr["folio"],
+                "doc_date_iso": dr["doc_date_iso"],
+                "doc_date_raw": dr["doc_date_raw"],
+            }
+        )
+
+    bundles = []
+    for br in bundle_rows:
+        pages = pages_by_bundle.get(br["id"], [])
+        bundles.append(
+            {
+                "id": br["id"],
+                "title": br["title"],
+                "source": br["source"],
+                "page_count": br["page_count"],
+                "doc_date_raw": br["doc_date_raw"],
+                "doc_date_iso": br["doc_date_iso"],
+                "doc_year": br["doc_year"],
+                "place_of_issue_canonical": br["place_of_issue_canonical"],
+                "language": br["language"],
+                "document_type": br["document_type"],
+                "summary_cs": br["summary_cs"],
+                "note": br["note"],
+                "pages": [p["image"] for p in pages],
+                "page_details": pages,
+            }
+        )
+    bundles.sort(key=lambda b: (b["doc_date_iso"] or "9999", _natural_image_key(b["pages"][0] if b["pages"] else b["id"])))
+    return bundles
 
 
 def main(argv: list | None = None) -> int:

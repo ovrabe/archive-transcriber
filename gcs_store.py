@@ -239,16 +239,23 @@ class GcsStore:
             content_type = guessed or "image/jpeg"
         return data, content_type
 
-    def upload_aliases(self, output_dir: Path) -> None:
-        """Nahraje lokální aliasy.json zpět do GCS, aby se úpravy z UI neztratily."""
-        alias_path = Path(output_dir) / korpus.ALIASES_FILENAME
-        if not alias_path.is_file():
-            raise FileNotFoundError(f"Soubor {alias_path} neexistuje.")
+    def _upload_hotovo_json(self, output_dir: Path, filename: str) -> None:
+        file_path = Path(output_dir) / filename
+        if not file_path.is_file():
+            raise FileNotFoundError(f"Soubor {file_path} neexistuje.")
         self.upload_bytes(
-            self._obj("hotovo", korpus.ALIASES_FILENAME),
-            alias_path.read_bytes(),
+            self._obj("hotovo", filename),
+            file_path.read_bytes(),
             content_type="application/json; charset=utf-8",
         )
+
+    def upload_aliases(self, output_dir: Path) -> None:
+        """Nahraje lokální aliasy.json zpět do GCS, aby se úpravy z UI neztratily."""
+        self._upload_hotovo_json(output_dir, korpus.ALIASES_FILENAME)
+
+    def upload_bundles(self, output_dir: Path) -> None:
+        """Nahraje lokální svazky.json zpět do GCS, aby se úpravy z UI neztratily."""
+        self._upload_hotovo_json(output_dir, korpus.BUNDLES_FILENAME)
 
 
 def create_gcs_store_from_env(env: Mapping[str, str] | None = None) -> GcsStore | None:

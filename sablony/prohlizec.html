@@ -39,6 +39,25 @@
   .badge.place { background: #e4efe2; color: var(--ok); }
   .badge.organization { background: #e4ebf2; color: var(--org); }
   .badge.semanticky { background: #f3e5ee; color: #7a3e65; }
+  .badge.bundle { background: #e9dfd1; color: #5b3c1d; font-weight: 500; }
+  .badge.auto { background: #ece8df; color: var(--muted); }
+  .bundle-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .bundle-pill { font-size: 11.5px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer; }
+  .bundle-pill:hover { border-color: var(--accent); color: var(--ink); }
+  .bundle-pill.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .bundle-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; margin-bottom: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  .bundle-bar .bpages { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .bundle-bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .bundle-bar .bsep { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .bundle-page-sep { margin: 12px 0 6px; padding: 4px 8px; background: var(--accent-bg); color: var(--accent); border-radius: 5px; font-size: 12.5px; font-weight: 500; }
+  .bundle-page-sep:first-child { margin-top: 0; }
+  .bundle-editor { margin: 14px 0 18px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; }
+  .bundle-editor summary { cursor: pointer; font-weight: 500; color: var(--accent); font-size: 14px; }
+  .bundle-editor-body { margin-top: 10px; display: grid; gap: 8px; }
+  .bundle-pages-edit { display: grid; gap: 5px; }
+  .bundle-page-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+  .bundle-page-row .pname { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bundle-row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   #detail { overflow-y: auto; padding: 20px 24px 60px; }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
   h2 { font: 500 22px/1.3 Georgia, serif; margin: 0 0 4px; } h3 { font-size: 15px; margin: 26px 0 8px; }
@@ -182,6 +201,10 @@
   <span class="count" id="count"></span>
   <div id="doc-filters" class="doc-filters">
     <input type="search" id="q" placeholder="Hledat jméno, místo, slovo…">
+    <select id="f-group" title="Seskupování vícestránkových listin">
+      <option value="grouped">Po listinách</option>
+      <option value="flat">Po stranách</option>
+    </select>
     <select id="f-lang"></select><select id="f-type"></select><select id="f-year"></select>
     <select id="f-flag">
       <option value="">Vše</option><option value="disputed">Se spornými místy</option>
@@ -299,11 +322,22 @@ const fold = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,
 const clean = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const year = (r) => (r.entities.document_date.normalized || "").slice(0, 4);
+const effectiveYear = (r) => (r.bundle_date_iso || r.entities.document_date.normalized || "").slice(0, 4);
+const effectiveDateIso = (r) => r.bundle_date_iso || r.entities.document_date.normalized || "9999";
+const bundleIdOf = (r) => r.bundle_id || `page:${r.image}`;
+const bundlePagesFor = (r) => {
+  const list = Array.isArray(r.bundle_pages) && r.bundle_pages.length ? r.bundle_pages : [r.image];
+  const resolved = list.map((img) => recordByImage.get(img)).filter(Boolean);
+  return resolved.length ? resolved : [r];
+};
 const needsPhoto = (r) => r.analysis.photo_quality.readability !== "dobrá" || r.analysis.photo_quality.issues.includes("uříznutý text");
 const title = (r) => r.entities.document_date.as_written ? `${r.entities.document_date.as_written}` : "bez data";
+const bundleDateLabel = (r) => r.bundle_date_raw || r.bundle_date_iso || title(r);
 const author = (r) => (r.entities.persons.find((p) => p.role === "pisatel") || {}).name_as_written || "";
+const pagesWord = (n) => (n >= 2 && n <= 4 ? "strany" : "stran");
 let records = [];
 let recordByImage = new Map();
+let bundleContinuousMode = false;
 
 function fillSelect(id, label, values, onChange) {
   const select = $(id);
@@ -319,6 +353,7 @@ let searchTimer = null;
 let fbState = null;
 
 $("f-flag").onchange = renderList;
+if ($("f-group")) $("f-group").onchange = renderList;
 const exportAllBtn = $("btn-export-docx");
 
 function showAuthScreen(message = "") {
@@ -359,10 +394,10 @@ async function apiFetch(url, options = {}) {
   return res;
 }
 
-function initRecords(nextRecords) {
+function initRecords(nextRecords, preserveImage = null) {
   records = Array.isArray(nextRecords) ? nextRecords : [];
   recordByImage = new Map(records.map((r) => [r.image, r]));
-  records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.analysis, r.entities])); });
+  records.forEach((r) => { r._search = fold(JSON.stringify([r.image, r.bundle_title, r.analysis, r.entities])); });
   current = null;
   ftsMatches = null;
   timelineLoaded = false;
@@ -370,7 +405,7 @@ function initRecords(nextRecords) {
   if (graphInstance) fillSelect("g-lang", "Jazyk: vše", records.map((r) => r.analysis.language), loadGraph);
   fillSelect("f-lang", "Jazyk: vše", records.map((r) => r.analysis.language), renderList);
   fillSelect("f-type", "Typ: vše", records.map((r) => r.analysis.document_type), renderList);
-  fillSelect("f-year", "Rok: vše", records.map(year), renderList);
+  fillSelect("f-year", "Rok: vše", records.map(effectiveYear), renderList);
   if (exportAllBtn) {
     if (IS_WEB && records.length) {
       exportAllBtn.classList.remove("hidden");
@@ -380,21 +415,21 @@ function initRecords(nextRecords) {
     }
   }
   renderList();
-  const first = sorted(visible())[0];
-  if (first) {
-    current = first;
+  const target = (preserveImage && recordByImage.get(preserveImage)) || sorted(visible())[0];
+  if (target) {
+    current = target;
     renderList();
-    renderDetail(first);
+    renderDetail(target);
   } else {
     $("detail").replaceChildren(el("div", "empty", records.length ? "Vyberte stranu vlevo." : "Zatím žádné zpracované strany."));
   }
 }
 
-async function loadProtectedRecords() {
+async function loadProtectedRecords(preserveImage = null) {
   const res = await apiFetch("/api/records");
   if (!res.ok) throw new Error("Nepodařilo se načíst archivní záznamy.");
   const payload = await res.json();
-  initRecords(payload.records || []);
+  initRecords(payload.records || [], preserveImage);
 }
 
 async function exchangeFirebaseToken(idToken) {
@@ -522,7 +557,7 @@ function visible() {
     (useFts ? ftsMatches.has(r.image) : words.every((w) => r._search.includes(w))) &&
     (!$("f-lang").value || r.analysis.language === $("f-lang").value) &&
     (!$("f-type").value || r.analysis.document_type === $("f-type").value) &&
-    (!$("f-year").value || year(r) === $("f-year").value) &&
+    (!$("f-year").value || effectiveYear(r) === $("f-year").value) &&
     ($("f-flag").value !== "disputed" || r.analysis.disputed_readings.length > 0) &&
     ($("f-flag").value !== "photo" || needsPhoto(r)));
 }
@@ -532,7 +567,11 @@ const sorted = (list) => {
   if (IS_WEB && $("q").value.trim() && ftsMatches !== null) {
     return list.sort((a, b) => (ftsMatches.get(a.image)?._rank ?? 9999) - (ftsMatches.get(b.image)?._rank ?? 9999));
   }
-  return list.sort((a, b) => (a.entities.document_date.normalized || "9999").localeCompare(b.entities.document_date.normalized || "9999"));
+  return list.sort((a, b) =>
+    effectiveDateIso(a).localeCompare(effectiveDateIso(b)) ||
+    ((a.page_order || 1) - (b.page_order || 1)) ||
+    a.image.localeCompare(b.image)
+  );
 };
 
 function selectRecord(r, quoteToShow, targetLine, tabIndex) {
@@ -556,22 +595,98 @@ function openDocumentFromOtherView(imageName, quoteToShow, targetLine, tabIndex)
 
 function renderList() {
   const shown = sorted(visible());
-  $("count").textContent = `${shown.length} z ${records.length} stran`;
+  const groupedMode = ($("f-group")?.value || "grouped") === "grouped";
   const list = $("list"); list.replaceChildren();
-  if (!shown.length) list.append(el("div", "empty", records.length ? "Nic neodpovídá hledání." : "Zatím žádné zpracované strany."));
+
+  if (!groupedMode) {
+    $("count").textContent = `${shown.length} z ${records.length} stran`;
+    if (!shown.length) list.append(el("div", "empty", records.length ? "Nic neodpovídá hledání." : "Zatím žádné zpracované strany."));
+    shown.forEach((r) => {
+      const item = el("div", "item" + (r === current ? " active" : ""));
+      item.append(el("div", "date", title(r)), el("div", "type", [r.analysis.document_type, author(r)].filter(Boolean).join(" · ")));
+      const ftsHit = ftsMatches && ftsMatches.get(r.image);
+      if (ftsHit && ftsHit.snippet && $("q").value.trim()) {
+        item.append(el("div", "snippet", ftsHit.snippet));
+      }
+      const badges = el("div", "badges");
+      badges.append(el("span", "badge", r.analysis.language));
+      if ((r.page_count || 1) > 1) {
+        badges.append(el("span", "badge bundle", `s. ${r.page_order || 1}/${r.page_count}`));
+      }
+      if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
+      if (needsPhoto(r)) badges.append(el("span", "badge warn", "dofotit"));
+      item.append(badges);
+      item.onclick = () => selectRecord(r);
+      list.append(item);
+    });
+    return;
+  }
+
+  const groups = [];
+  const groupsById = new Map();
   shown.forEach((r) => {
-    const item = el("div", "item" + (r === current ? " active" : ""));
-    item.append(el("div", "date", title(r)), el("div", "type", [r.analysis.document_type, author(r)].filter(Boolean).join(" · ")));
-    const ftsHit = ftsMatches && ftsMatches.get(r.image);
-    if (ftsHit && ftsHit.snippet && $("q").value.trim()) {
+    const bid = bundleIdOf(r);
+    let grp = groupsById.get(bid);
+    if (!grp) {
+      grp = { id: bid, matched: [] };
+      groupsById.set(bid, grp);
+      groups.push(grp);
+    }
+    grp.matched.push(r);
+  });
+
+  if (groups.length !== shown.length) {
+    $("count").textContent = `${groups.length} listin (${shown.length} z ${records.length} stran)`;
+  } else {
+    $("count").textContent = `${shown.length} z ${records.length} stran`;
+  }
+  if (!groups.length) {
+    list.append(el("div", "empty", records.length ? "Nic neodpovídá hledání." : "Zatím žádné zpracované strany."));
+    return;
+  }
+
+  groups.forEach((grp) => {
+    const rep = grp.matched[0];
+    const allPages = bundlePagesFor(rep);
+    const isMulti = allPages.length > 1;
+    const isActiveGroup = current && allPages.includes(current);
+    const item = el("div", "item" + (isActiveGroup ? " active" : ""));
+
+    const heading = isMulti ? bundleDateLabel(rep) : title(rep);
+    const subParts = isMulti
+      ? [rep.bundle_title || rep.analysis.document_type]
+      : [rep.analysis.document_type, author(rep)];
+    item.append(el("div", "date", heading), el("div", "type", subParts.filter(Boolean).join(" · ")));
+
+    const ftsHit = grp.matched.map((m) => ftsMatches && ftsMatches.get(m.image)).find((h) => h && h.snippet);
+    if (ftsHit && $("q").value.trim()) {
       item.append(el("div", "snippet", ftsHit.snippet));
     }
+
     const badges = el("div", "badges");
-    badges.append(el("span", "badge", r.analysis.language));
-    if (r.analysis.disputed_readings.length) badges.append(el("span", "badge warn", `${r.analysis.disputed_readings.length} sporných míst`));
-    if (needsPhoto(r)) badges.append(el("span", "badge warn", "dofotit"));
+    badges.append(el("span", "badge", rep.analysis.language));
+    if (isMulti) {
+      badges.append(el("span", "badge bundle", `${allPages.length} ${pagesWord(allPages.length)}`));
+      if (rep.bundle_source === "auto") badges.append(el("span", "badge auto", "auto"));
+    }
+    const disputedSum = allPages.reduce((sum, p) => sum + (p.analysis.disputed_readings?.length || 0), 0);
+    if (disputedSum) badges.append(el("span", "badge warn", `${disputedSum} sporných míst`));
+    if (allPages.some(needsPhoto)) badges.append(el("span", "badge warn", "dofotit"));
     item.append(badges);
-    item.onclick = () => selectRecord(r);
+
+    if (isMulti && isActiveGroup) {
+      const pills = el("div", "bundle-pills");
+      allPages.forEach((p, idx) => {
+        const pb = el("button", "bundle-pill" + (p === current ? " on" : ""), `s. ${idx + 1}`);
+        pb.type = "button";
+        pb.title = `${p.image} (${p.analysis.continuity || ""})`;
+        pb.onclick = (ev) => { ev.stopPropagation(); selectRecord(p); };
+        pills.append(pb);
+      });
+      item.append(pills);
+    }
+
+    item.onclick = () => selectRecord(allPages[0]);
     list.append(item);
   });
 }
@@ -620,6 +735,35 @@ function markedText(text, found, numbered, targetLine) {
   return box;
 }
 
+function markedBundleText(bundlePages, fieldGetter, numbered, found, targetLine, currentImage) {
+  const box = el("div", "text");
+  const foundRef = { q: found };
+  const hitLine = Number(targetLine) || 0;
+  let hitRow = null;
+  bundlePages.forEach((p, idx) => {
+    const sep = el("div", "bundle-page-sep", `Strana ${idx + 1}: ${p.image}${p.analysis.visible_archival_data?.folio ? " · " + p.analysis.visible_archival_data.folio : ""}`);
+    box.append(sep);
+    const pageText = fieldGetter(p) || "";
+    if (!numbered) {
+      const para = el("div");
+      appendMarked(para, pageText || "—", foundRef);
+      box.append(para);
+      return;
+    }
+    String(pageText).split("\n").forEach((line, lineIdx) => {
+      const isHit = p.image === currentImage && hitLine === lineIdx + 1;
+      const row = el("div", "line-row" + (isHit ? " hit" : ""));
+      if (isHit) hitRow = row;
+      const txt = el("span", "line-txt");
+      appendMarked(txt, line || " ", foundRef);
+      row.append(el("span", "ln", String(lineIdx + 1)), txt);
+      box.append(row);
+    });
+  });
+  if (foundRef.q !== null && hitRow) setTimeout(() => hitRow.scrollIntoView({ block: "center" }), 0);
+  return box;
+}
+
 async function copyText(text, btn) {
   try {
     if (navigator.clipboard) await navigator.clipboard.writeText(text);
@@ -632,7 +776,13 @@ async function copyText(text, btn) {
   setTimeout(() => { btn.textContent = "Kopírovat"; }, 1400);
 }
 
+let activePhotoObjectUrl = null;
+
 function photoViewer(r) {
+  if (activePhotoObjectUrl) {
+    URL.revokeObjectURL(activePhotoObjectUrl);
+    activePhotoObjectUrl = null;
+  }
   const viewer = el("div", "viewer");
   if (!r.photo_url) { viewer.append(el("div", "nophoto", `Fotka ${r.image} není ve složce s fotkami.`)); return { viewer, rotate: null }; }
   const img = el("img"); img.src = r.photo_url; img.alt = r.image;
@@ -644,6 +794,37 @@ function photoViewer(r) {
    ["−", "Oddálit", () => { scale = Math.max(0.5, scale / 1.4); apply(); }],
    ["⟲", "Původní", () => { scale = 1; rotation = 0; x = 0; y = 0; saveRotation(r, 0); apply(); }]]
     .forEach(([label, hint, action]) => { const b = el("button", "", label); b.title = hint; b.onclick = (e) => { e.stopPropagation(); action(); }; tools.append(b); });
+  if (IS_WEB && AUTH_CONFIG.originals_available) {
+    let hdLoaded = false;
+    const hdBtn = el("button", "", "HD");
+    hdBtn.type = "button";
+    hdBtn.title = "Načíst originál v plném rozlišení z Google Disku";
+    hdBtn.onclick = async (e) => {
+      e.stopPropagation();
+      if (hdLoaded || hdBtn.disabled) return;
+      hdBtn.disabled = true;
+      hdBtn.textContent = "HD …";
+      try {
+        const res = await apiFetch(`/api/photo/original?image=${encodeURIComponent(r.image)}`);
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => ({}));
+          throw new Error(errPayload.error || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        if (activePhotoObjectUrl) URL.revokeObjectURL(activePhotoObjectUrl);
+        activePhotoObjectUrl = URL.createObjectURL(blob);
+        img.src = activePhotoObjectUrl;
+        hdLoaded = true;
+        hdBtn.textContent = "HD ✓";
+        hdBtn.title = "Zobrazen originál z Google Disku";
+      } catch (err) {
+        hdBtn.textContent = "HD !";
+        hdBtn.title = `Chyba načtení originálu: ${err.message}`;
+        hdBtn.disabled = false;
+      }
+    };
+    tools.append(hdBtn);
+  }
   viewer.onwheel = (e) => { e.preventDefault(); scale = Math.min(12, Math.max(0.5, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); apply(); };
   viewer.onmousedown = (e) => {
     const startX = e.clientX - x, startY = e.clientY - y; viewer.style.cursor = "grabbing";
@@ -675,37 +856,212 @@ function table(headers, rows, quoteColumn, onQuote, lineColumn) {
   return t;
 }
 
+async function reloadRecordsAfterBundleChange(preserveImage) {
+  const res = await apiFetch("/api/records");
+  if (!res.ok) throw new Error("Nepodařilo se obnovit seznam listin.");
+  const payload = await res.json();
+  initRecords(payload.records || [], preserveImage);
+}
+
+function renderBundleEditor(r, bundlePages) {
+  const details = el("details", "bundle-editor");
+  const isMulti = bundlePages.length > 1;
+  details.append(el("summary", "", isMulti ? "Svazek: upravit pořadí, název nebo rozpojit strany…" : "Propojit tuto stranu s dalšími do svazku…"));
+  const body = el("div", "bundle-editor-body");
+  if (AUTH_CONFIG.demo) {
+    body.append(el("div", "none", "Demo režim: úpravy svazků se ukládají jen v paměti relace."));
+  }
+
+  let draftPages = bundlePages.map((p) => p.image);
+  const titleInput = el("input");
+  titleInput.type = "text";
+  titleInput.placeholder = "Název svazku (nepovinné, jinak se odvodí z typu a pisatele)";
+  titleInput.value = isMulti ? (r.bundle_title || "") : "";
+  body.append(titleInput);
+
+  const listWrap = el("div", "bundle-pages-edit");
+  const addRow = el("div", "bundle-row-actions");
+  const addSelect = el("select");
+  addSelect.style.flex = "1 1 220px";
+  const addBtn = el("button", "small", "Přidat stranu");
+  addBtn.type = "button";
+
+  const actionRow = el("div", "bundle-row-actions");
+  const saveBtn = el("button", "primary small", "Uložit svazek");
+  saveBtn.type = "button";
+  const statusEl = el("div", "none", "");
+
+  const renderDraft = () => {
+    listWrap.replaceChildren();
+    draftPages.forEach((img, idx) => {
+      const rec = recordByImage.get(img);
+      const row = el("div", "bundle-page-row");
+      const meta = rec ? `${rec.analysis.continuity || ""}${rec.analysis.visible_archival_data?.folio ? " · " + rec.analysis.visible_archival_data.folio : ""}` : "";
+      row.append(el("span", "pname", `s. ${idx + 1}: ${img}${meta ? " (" + meta + ")" : ""}`));
+      const upBtn = el("button", "small", "↑");
+      upBtn.type = "button";
+      upBtn.disabled = idx === 0;
+      upBtn.onclick = () => {
+        [draftPages[idx - 1], draftPages[idx]] = [draftPages[idx], draftPages[idx - 1]];
+        renderDraft();
+      };
+      const downBtn = el("button", "small", "↓");
+      downBtn.type = "button";
+      downBtn.disabled = idx === draftPages.length - 1;
+      downBtn.onclick = () => {
+        [draftPages[idx + 1], draftPages[idx]] = [draftPages[idx], draftPages[idx + 1]];
+        renderDraft();
+      };
+      const delBtn = el("button", "small", "×");
+      delBtn.type = "button";
+      delBtn.title = "Odebrat ze svazku";
+      delBtn.disabled = draftPages.length <= 1;
+      delBtn.onclick = () => {
+        draftPages.splice(idx, 1);
+        renderDraft();
+      };
+      row.append(upBtn, downBtn, delBtn);
+      listWrap.append(row);
+    });
+
+    addSelect.replaceChildren();
+    const candidates = records.filter((cand) => !draftPages.includes(cand.image));
+    candidates.forEach((cand) => {
+      const label = `${cand.image} (${cand.analysis.document_type || ""}${cand.entities.document_date.normalized ? ", " + cand.entities.document_date.normalized : ""})`;
+      addSelect.append(new Option(label, cand.image));
+    });
+    addBtn.disabled = candidates.length === 0;
+    saveBtn.disabled = draftPages.length < 2;
+  };
+
+  addBtn.onclick = () => {
+    if (addSelect.value && !draftPages.includes(addSelect.value)) {
+      draftPages.push(addSelect.value);
+      renderDraft();
+    }
+  };
+  addRow.append(addSelect, addBtn);
+
+  const sendBundleAction = async (payload) => {
+    statusEl.className = "none";
+    statusEl.textContent = "Ukládám…";
+    try {
+      const res = await apiFetch("/api/bundles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Úprava svazku selhala.");
+      await reloadRecordsAfterBundleChange(r.image);
+    } catch (err) {
+      statusEl.className = "msg-err";
+      statusEl.textContent = err.message;
+    }
+  };
+
+  saveBtn.onclick = () => sendBundleAction({
+    action: "save",
+    bundle_id: r.bundle_source === "manual" ? r.bundle_id : "",
+    title: clean(titleInput.value),
+    pages: draftPages,
+  });
+  actionRow.append(saveBtn);
+
+  if (isMulti) {
+    const unlinkBtn = el("button", "small", "Rozpojit svazek");
+    unlinkBtn.type = "button";
+    unlinkBtn.onclick = () => sendBundleAction({
+      action: "unlink",
+      bundle_id: bundleIdOf(r),
+      pages: bundlePages.map((p) => p.image),
+    });
+    actionRow.append(unlinkBtn);
+  } else if (["začátek", "pokračování", "konec"].includes(r.analysis.continuity)) {
+    const resetBtn = el("button", "small", "Obnovit automatické spojení");
+    resetBtn.type = "button";
+    resetBtn.onclick = () => sendBundleAction({
+      action: "reset_auto",
+      pages: [r.image],
+    });
+    actionRow.append(resetBtn);
+  }
+
+  renderDraft();
+  body.append(listWrap, addRow, actionRow, statusEl);
+  details.append(body);
+  return details;
+}
+
 function renderDetail(r) {
   const a = r.analysis, e = r.entities, d = $("detail");
   d.replaceChildren(); d.scrollTop = 0;
+  const bundlePages = bundlePagesFor(r);
+  const isMulti = bundlePages.length > 1;
+  const pageIdx = Math.max(0, bundlePages.indexOf(r));
+
   const headRow = el("div");
-  headRow.style.cssText = "display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;";
-  headRow.append(el("h2", "", `${a.document_type}${author(r) ? " – " + author(r) : ""}`));
+  headRow.style.cssText = "display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+  const headingText = isMulti
+    ? `${r.bundle_title || a.document_type}`
+    : `${a.document_type}${author(r) ? " – " + author(r) : ""}`;
+  headRow.append(el("h2", "", headingText));
   if (IS_WEB) {
-    const oneDocx = el("button", "small", "Stáhnout .docx");
+    const btnWrap = el("div");
+    btnWrap.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+    if (isMulti) {
+      const bundleDocx = el("button", "primary small", "Stáhnout svazek (.docx)");
+      bundleDocx.type = "button";
+      bundleDocx.title = "Exportovat celý vícestránkový svazek do Wordu (.docx)";
+      bundleDocx.onclick = () => { location.href = `/api/export.docx?bundle=${encodeURIComponent(bundleIdOf(r))}`; };
+      btnWrap.append(bundleDocx);
+    }
+    const oneDocx = el("button", "small", isMulti ? "Jen tato strana (.docx)" : "Stáhnout .docx");
     oneDocx.type = "button";
-    oneDocx.title = "Exportovat tuto listinu do Wordu (.docx)";
+    oneDocx.title = "Exportovat tuto stranu do Wordu (.docx)";
     oneDocx.onclick = () => { location.href = `/api/export.docx?image=${encodeURIComponent(r.image)}`; };
-    headRow.append(oneDocx);
+    btnWrap.append(oneDocx);
+    headRow.append(btnWrap);
   }
   d.append(headRow);
-  const place = e.place_of_issue.name_as_written ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}` : "místo neuvedeno";
-  d.append(el("div", "sub", `${title(r)} · ${place} · ${a.language}, ${a.script} · ${r.image}`));
 
-  const tabs = [["Regest", a.summary_cs, false], ["Přepis", a.corrected_transcription, true],
-                ["Rozepsaná verze", a.expanded_transcription, true], ["Překlad", a.translation_cs, false],
-                ["Surový přepis (Gemini)", r.gemini_transcription, true]];
+  const place = e.place_of_issue.name_as_written
+    ? `${e.place_of_issue.name_as_written}${e.place_of_issue.name_modern ? " (" + e.place_of_issue.name_modern + ")" : ""}`
+    : (r.bundle_place || "místo neuvedeno");
+  const pageSuffix = isMulti ? ` · Strana ${pageIdx + 1}/${bundlePages.length} (${r.image})` : ` · ${r.image}`;
+  d.append(el("div", "sub", `${isMulti ? bundleDateLabel(r) : title(r)} · ${place} · ${a.language}, ${a.script}${pageSuffix}`));
+
+  const tabSpecs = [
+    ["Regest", (rec) => rec.analysis.summary_cs, false],
+    ["Přepis", (rec) => rec.analysis.corrected_transcription, true],
+    ["Rozepsaná verze", (rec) => rec.analysis.expanded_transcription, true],
+    ["Překlad", (rec) => rec.analysis.translation_cs, false],
+    ["Surový přepis (Gemini)", (rec) => rec.gemini_transcription, true],
+  ];
   const qCount = (String(a.corrected_transcription || "").match(/\[\?\]/g) || []).length;
   const right = el("div"), tabBar = el("div", "tabs"); let textBox = el("div"), activeTab = 0;
+  const getTabRawText = (index) => {
+    const getter = tabSpecs[index][1];
+    if (isMulti && bundleContinuousMode) {
+      return bundlePages.map((p, i) => `— Strana ${i + 1} (${p.image}) —\n${getter(p) || ""}`).join("\n\n");
+    }
+    return getter(r) || "";
+  };
   const show = (index, found, targetLine, persist = true) => {
     activeTab = index;
     if (persist) saveTab(index);
     [...tabBar.children].forEach((b, i) => { if (!b.classList.contains("copy-btn")) b.classList.toggle("on", i === index); });
     const isTranslitOnly = r.entity_model === "—";
-    const tabText = tabs[index][1] || (isTranslitOnly && (index === 0 || index === 3) ? "(přeskočeno v režimu --jen-prepis)" : "");
-    const next = markedText(tabText, found, tabs[index][2], targetLine); textBox.replaceWith(next); textBox = next;
+    let next;
+    if (isMulti && bundleContinuousMode) {
+      next = markedBundleText(bundlePages, tabSpecs[index][1], tabSpecs[index][2], found, targetLine, r.image);
+    } else {
+      const tabText = tabSpecs[index][1](r) || (isTranslitOnly && (index === 0 || index === 3) ? "(přeskočeno v režimu --jen-prepis)" : "");
+      next = markedText(tabText, found, tabSpecs[index][2], targetLine);
+    }
+    textBox.replaceWith(next); textBox = next;
   };
-  tabs.forEach(([label], i) => {
+  tabSpecs.forEach(([label], i) => {
     const b = el("button", "", label);
     if (i === 1 && qCount > 0) b.append(el("span", "tab-badge", `${qCount} [?]`));
     b.title = `Klávesa ${i + 1}`;
@@ -714,18 +1070,53 @@ function renderDetail(r) {
   });
   const copyBtn = el("button", "copy-btn", "Kopírovat");
   copyBtn.title = "Zkopírovat text aktivní záložky";
-  copyBtn.onclick = () => copyText(tabs[activeTab][1] || "", copyBtn);
+  copyBtn.onclick = () => copyText(getTabRawText(activeTab), copyBtn);
   tabBar.append(copyBtn);
   right.append(tabBar, textBox);
+
+  if (isMulti) {
+    const bar = el("div", "bundle-bar");
+    const prevBtn = el("button", "small", "← Předchozí");
+    prevBtn.type = "button";
+    prevBtn.disabled = pageIdx <= 0;
+    prevBtn.onclick = () => selectRecord(bundlePages[pageIdx - 1]);
+    const pagesWrap = el("div", "bpages");
+    bundlePages.forEach((p, idx) => {
+      const pb = el("button", "small" + (p === r ? " on" : ""), `Strana ${idx + 1} (${p.analysis.continuity || ""})`);
+      pb.type = "button";
+      pb.onclick = () => selectRecord(p);
+      pagesWrap.append(pb);
+    });
+    const nextBtn = el("button", "small", "Další →");
+    nextBtn.type = "button";
+    nextBtn.disabled = pageIdx >= bundlePages.length - 1;
+    nextBtn.onclick = () => selectRecord(bundlePages[pageIdx + 1]);
+    const contLabel = el("label", "bsep");
+    const contChk = el("input");
+    contChk.type = "checkbox";
+    contChk.checked = bundleContinuousMode;
+    contChk.onchange = () => {
+      bundleContinuousMode = contChk.checked;
+      show(activeTab, undefined, undefined, false);
+    };
+    contLabel.append(contChk, document.createTextNode("Celý svazek souvisle"));
+    bar.append(prevBtn, pagesWrap, nextBtn, contLabel);
+    d.append(bar);
+  }
+
   const pv = photoViewer(r);
   const split = el("div", "split"); split.append(pv.viewer, right); d.append(split);
   const savedTab = loadTab();
-  const initialTab = (savedTab !== null && Number.isInteger(savedTab) && savedTab >= 0 && savedTab < tabs.length && (tabs[savedTab][1] || !a.summary_cs))
+  const initialTab = (savedTab !== null && Number.isInteger(savedTab) && savedTab >= 0 && savedTab < tabSpecs.length && (tabSpecs[savedTab][1](r) || !a.summary_cs || (isMulti && bundleContinuousMode)))
     ? savedTab
     : (a.summary_cs ? 0 : 1);
   show(initialTab, undefined, undefined, false);
   activeControls = { show, rotate: pv.rotate };
   const showQuote = (q, lineNo) => { show(1, q, lineNo, false); split.scrollIntoView({ behavior: "smooth", block: "start" }); };
+
+  if (IS_WEB) {
+    d.append(renderBundleEditor(r, bundlePages));
+  }
 
   const facts = el("div", "facts");
   const fact = (k, v, warn) => { const f = el("div", "fact" + (warn ? " warn" : "")); f.append(el("div", "k", k), el("div", "", v || "—")); facts.append(f); };
@@ -765,7 +1156,7 @@ function renderDetail(r) {
     a.disputed_readings.map((x) => [x.line, x.gemini_reading, x.claude_reading, x.reason]), 2, showQuote, 0));
 
   const cost = r.usage.reduce((sum, x) => sum + (x.cost_usd || 0), 0);
-  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, R otočit, 1–5 záložky`));
+  d.append(el("footer", "", `Zpracováno ${r.processed} · ${r.gemini_model} + ${r.claude_model} + ${r.entity_model} · prompty ${r.prompt_version} · ${cost.toFixed(3)} USD · Zkratky: ←/→ listina, [/] strana svazku, R otočit, 1–5 záložky`));
 }
 
 // ---------- Síť vztahů ----------
@@ -1742,6 +2133,16 @@ document.addEventListener("keydown", (e) => {
     const next = idx === -1 ? 0 : (idx + (e.key === "ArrowRight" ? 1 : -1) + shown.length) % shown.length;
     e.preventDefault();
     selectRecord(shown[next]);
+  } else if ((e.key === "[" || e.key === "]") && current) {
+    const bpages = bundlePagesFor(current);
+    if (bpages.length > 1) {
+      const idx = bpages.indexOf(current);
+      const nextIdx = e.key === "]" ? Math.min(bpages.length - 1, idx + 1) : Math.max(0, idx - 1);
+      if (nextIdx !== idx) {
+        e.preventDefault();
+        selectRecord(bpages[nextIdx]);
+      }
+    }
   } else if ((e.key === "r" || e.key === "R") && activeControls?.rotate) {
     activeControls.rotate();
   } else if (e.key >= "1" && e.key <= "5" && activeControls) {

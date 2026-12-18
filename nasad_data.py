@@ -200,6 +200,94 @@ def merge_aliases(local_aliases: dict, remote_aliases: dict) -> tuple[dict[str, 
     return merged, report
 
 
+def parse_bundles_payload(raw: dict) -> dict:
+    """Vyčistí a normalizuje JSON objekt svazků do kanonické podoby."""
+    return korpus.normalize_bundles_config(raw)
+
+
+def load_bundles_file(path: Path) -> dict:
+    """Načte svazky.json ze zadané cesty; neexistující soubor vrátí jako prázdnou konfiguraci."""
+    path = Path(path)
+    if not path.exists():
+        return korpus._empty_bundles()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Neplatný JSON v {path.name}: {exc}") from exc
+    return parse_bundles_payload(raw)
+
+
+def merge_bundles(local_bundles: dict | None, remote_bundles: dict | None) -> tuple[dict, dict]:
+    """Sloučí lokální a vzdálený svazky.json tak, aby úpravy ze vzdáleného UI vždy vyhrály."""
+    local_norm = korpus.normalize_bundles_config(local_bundles)
+    remote_norm = korpus.normalize_bundles_config(remote_bundles)
+
+    remote_group_pages: set[str] = set()
+    for grp in remote_norm["groups"]:
+        remote_group_pages.update(grp["pages"])
+    remote_unlinked = set(remote_norm["unlinked"])
+    remote_taken = remote_group_pages | remote_unlinked
+
+    local_by_pages = {tuple(g["pages"]): g for g in local_norm["groups"]}
+    remote_by_pages = {tuple(g["pages"]): g for g in remote_norm["groups"]}
+
+    merged_groups: list[dict] = list(remote_norm["groups"])
+    used_ids = {g["id"] for g in merged_groups}
+    conflicts: list[dict] = []
+    kept_local = 0
+    added_from_remote = 0
+    unchanged = 0
+
+    for rg in remote_norm["groups"]:
+        lg = local_by_pages.get(tuple(rg["pages"]))
+        if lg is not None and lg["title"] == rg["title"] and lg["note"] == rg["note"]:
+            unchanged += 1
+        else:
+            added_from_remote += 1
+
+    for lg in local_norm["groups"]:
+        key = tuple(lg["pages"])
+        if key in remote_by_pages:
+            continue
+        if any(p in remote_taken for p in lg["pages"]):
+            conflicts.append(
+                {
+                    "bundle_id": lg["id"],
+                    "pages": list(lg["pages"]),
+                    "reason": "konflikt se vzdáleným UI (ponecháno vzdálené)",
+                }
+            )
+            continue
+        gid = lg["id"]
+        if gid in used_ids:
+            suffix = 2
+            while f"{gid}-{suffix}" in used_ids:
+                suffix += 1
+            gid = f"{gid}-{suffix}"
+        used_ids.add(gid)
+        merged_groups.append({**lg, "id": gid})
+        kept_local += 1
+
+    merged_unlinked = sorted(
+        (remote_unlinked | set(local_norm["unlinked"])),
+        key=korpus._natural_image_key,
+    )
+    merged = korpus.normalize_bundles_config(
+        {"version": 1, "groups": merged_groups, "unlinked": merged_unlinked}
+    )
+    changed_local = merged != local_norm
+    report = {
+        "kept_local": kept_local,
+        "added_from_remote": added_from_remote,
+        "unchanged": unchanged,
+        "conflicts": conflicts,
+        "total_groups": len(merged["groups"]),
+        "total_unlinked": len(merged["unlinked"]),
+        "changed_local": changed_local,
+    }
+    return merged, report
+
+
 class GcloudStorageBackend:
     """Přenos dat přes oficiální CLI `gcloud storage`."""
 
@@ -218,8 +306,8 @@ class GcloudStorageBackend:
         except OSError as exc:
             raise GcsError(f"Nepodařilo se spustit gcloud storage: {exc}") from exc
 
-    def download_alias_file(self, base_uri: str, dest: Path) -> bool:
-        """Stáhne hotovo/aliasy.json z GCS. Vrátí False jen pokud soubor ještě neexistuje."""
+    def _download_hotovo_json(self, base_uri: str, filename: str, dest: Path) -> bool:
+        """Stáhne hotovo/<filename> z GCS. Vrátí False jen pokud soubor ještě neexistuje."""
         bucket_name = base_uri.removeprefix("gs://").split("/", 1)[0]
         bucket_root = f"gs://{bucket_name}"
 
@@ -228,9 +316,9 @@ class GcloudStorageBackend:
             detail = (desc.stderr or desc.stdout or "").strip()
             raise GcsError(f"Nelze přistoupit k bucketu {bucket_root}: {detail or 'neznámá chyba'}")
 
-        remote_alias = f"{base_uri}/hotovo/aliasy.json"
+        remote_obj = f"{base_uri}/hotovo/{filename}"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        cp = self._run(["cp", remote_alias, str(dest)])
+        cp = self._run(["cp", remote_obj, str(dest)])
         if cp.returncode == 0:
             return True
 
@@ -238,7 +326,15 @@ class GcloudStorageBackend:
         lowered = err_text.lower()
         if any(marker in lowered for marker in ("matched no objects", "not found", "404")):
             return False
-        raise GcsError(f"Chyba při stahování {remote_alias}: {err_text or 'neznámá chyba'}")
+        raise GcsError(f"Chyba při stahování {remote_obj}: {err_text or 'neznámá chyba'}")
+
+    def download_alias_file(self, base_uri: str, dest: Path) -> bool:
+        """Stáhne hotovo/aliasy.json z GCS. Vrátí False jen pokud soubor ještě neexistuje."""
+        return self._download_hotovo_json(base_uri, korpus.ALIASES_FILENAME, dest)
+
+    def download_bundles_file(self, base_uri: str, dest: Path) -> bool:
+        """Stáhne hotovo/svazky.json z GCS. Vrátí False jen pokud soubor ještě neexistuje."""
+        return self._download_hotovo_json(base_uri, korpus.BUNDLES_FILENAME, dest)
 
     def rsync_dir(
         self,
@@ -340,11 +436,16 @@ def deploy_data(
             if preview_stats["failed"]:
                 raise RuntimeError(f"Generování náhledů selhalo u {preview_stats['failed']} souborů.")
 
-    # 2. Stažení vzdáleného aliasy.json a bezpečné sloučení (vzdálené UI vyhrává)
+    # 2. Stažení vzdáleného aliasy.json a svazky.json a bezpečné sloučení (vzdálené UI vyhrává)
     with tempfile.TemporaryDirectory(prefix="archiv_aliasy_") as tmp_dir:
         tmp_remote = Path(tmp_dir) / korpus.ALIASES_FILENAME
         remote_found = gcs.download_alias_file(base_uri, tmp_remote)
         remote_aliases = load_aliases_file(tmp_remote) if remote_found else {t: {} for t in korpus.ENTITY_TYPES}
+
+        tmp_remote_bundles = Path(tmp_dir) / korpus.BUNDLES_FILENAME
+        download_bundles_fn = getattr(gcs, "download_bundles_file", None)
+        bundles_remote_found = bool(download_bundles_fn(base_uri, tmp_remote_bundles)) if callable(download_bundles_fn) else False
+        remote_bundles = load_bundles_file(tmp_remote_bundles) if bundles_remote_found else korpus._empty_bundles()
 
     local_aliases = parse_aliases_payload(korpus.load_aliases(output_dir))
     merged_aliases, alias_report = merge_aliases(local_aliases, remote_aliases)
@@ -357,6 +458,18 @@ def deploy_data(
         or (not local_alias_path.exists() and alias_report["total"] > 0)
     ):
         korpus.save_aliases(output_dir, merged_aliases)
+
+    local_bundles = korpus.load_bundles(output_dir)
+    merged_bundles, bundle_report = merge_bundles(local_bundles, remote_bundles)
+    bundle_report["remote_found"] = bundles_remote_found
+
+    local_bundles_path = output_dir / korpus.BUNDLES_FILENAME
+    if not dry_run and (
+        bundle_report["changed_local"]
+        or (bundles_remote_found and not local_bundles_path.exists())
+        or (not local_bundles_path.exists() and (bundle_report["total_groups"] > 0 or bundle_report["total_unlinked"] > 0))
+    ):
+        korpus.save_bundles(output_dir, merged_bundles)
 
     # 3. Přestavba korpus.db + inkrementální embeddingy
     corpus_stats = None
@@ -395,6 +508,7 @@ def deploy_data(
         "uploaded": not dry_run,
         "previews": preview_stats,
         "aliases": alias_report,
+        "bundles": bundle_report,
         "corpus": corpus_stats,
         "embeddings": embedding_stats,
         "previews_bytes": previews_bytes,
@@ -458,6 +572,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  ⚠ Konflikt aliasu [{conflict['entity_type']}] '{conflict['source']}': "
             f"{conflict['reason']} (lokálně '{conflict['local_target']}', v GCS '{conflict['remote_target']}')"
+        )
+    bn = report.get("bundles")
+    if bn:
+        print(
+            f"  Svazky: {'staženy z GCS' if bn['remote_found'] else 'v GCS zatím nejsou'} | "
+            f"ručních skupin {bn['total_groups']}, rozpojených stran {bn['total_unlinked']}"
         )
     if report["corpus"]:
         c = report["corpus"]

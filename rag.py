@@ -303,10 +303,16 @@ def hybrid_search(
         raise ValueError("Dotaz nesmí být prázdný.")
     top_k = max(1, min(int(top_k), 30))
 
-    where_sql, params = korpus._doc_filter_sql(lang=lang, doc_type=doc_type, year_from=year_from, year_to=year_to)
+    where_sql, params = korpus._doc_filter_sql(
+        lang=lang, doc_type=doc_type, year_from=year_from, year_to=year_to, use_bundle_year=True
+    )
     conn = korpus._connect_readonly(db_path)
     try:
-        doc_rows = conn.execute(f"SELECT * FROM documents d WHERE {where_sql}", params).fetchall()
+        doc_rows = conn.execute(
+            f"SELECT d.*, b.title AS bundle_title, b.source AS bundle_source, b.page_count AS page_count "
+            f"FROM documents d JOIN bundles b ON b.id = d.bundle_id WHERE {where_sql}",
+            params,
+        ).fetchall()
         doc_by_id = {int(d["id"]): d for d in doc_rows}
         doc_by_image = {str(d["image"]): d for d in doc_rows}
         if not doc_by_id:
@@ -378,6 +384,23 @@ def hybrid_search(
         graph_doc_scores, graph_reasons = _graph_expansion(
             conn, clean_q, seed_doc_ids, set(doc_by_id.keys())
         )
+        # Jemné posílení sourozeneckých stran ze stejného vícestránkového svazku
+        bundle_docs: dict[str, list[int]] = defaultdict(list)
+        for did, drow in doc_by_id.items():
+            if int(drow["page_count"] or 1) > 1:
+                bundle_docs[str(drow["bundle_id"])].append(did)
+        for seed_id in seed_doc_ids:
+            seed_doc = doc_by_id.get(seed_id)
+            if seed_doc is None or int(seed_doc["page_count"] or 1) <= 1:
+                continue
+            for sib_id in bundle_docs.get(str(seed_doc["bundle_id"]), ()):
+                if sib_id == seed_id:
+                    continue
+                if graph_doc_scores.get(sib_id, 0.0) < 0.35:
+                    graph_doc_scores[sib_id] = 0.35
+                reasons = graph_reasons.setdefault(sib_id, [])
+                if "stejný svazek" not in reasons:
+                    reasons.append("stejný svazek")
     finally:
         conn.close()
 
@@ -423,6 +446,10 @@ def hybrid_search(
                 "fts_score": round(float(fts_score), 4),
                 "graph_score": round(float(graph_score), 4),
                 "graph_links": graph_reasons.get(doc_id, []),
+                "bundle_id": str(doc["bundle_id"]),
+                "bundle_title": str(doc["bundle_title"]),
+                "page_order": int(doc["page_order"]),
+                "page_count": int(doc["page_count"]),
             }
         )
 
@@ -465,8 +492,11 @@ def _format_passages_for_prompt(passages: list[dict]) -> str:
         kind_cz = {"summary": "regest", "translation": "překlad", "transcription": "přepis"}.get(
             p.get("chunk_kind", ""), p.get("chunk_kind", "")
         )
+        bundle_note = ""
+        if int(p.get("page_count") or 1) > 1:
+            bundle_note = f", strana {p.get('page_order', 1)}/{p['page_count']} svazku \"{p.get('bundle_title', '')}\""
         blocks.append(
-            f"[P{idx}] (listina: {p['image']}, {line_str}, část: {kind_cz}, "
+            f"[P{idx}] (listina: {p['image']}{bundle_note}, {line_str}, část: {kind_cz}, "
             f"datum: {p.get('doc_date_iso') or p.get('doc_date_raw') or 'bez data'}, "
             f"místo: {p.get('place_of_issue') or 'neuvedeno'})\n{p['text']}"
         )

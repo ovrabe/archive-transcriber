@@ -29,13 +29,15 @@ def _http_json(url: str, *, method: str = "GET", body: dict | None = None):
 def test_build_demo_creates_fictional_svg_corpus(tmp_path):
     demo_dir = tmp_path / "demo"
     stats = build_demo_mod.build_demo(demo_dir)
-    assert stats["documents"] == 7
+    assert stats["documents"] == 8
+    assert stats["corpus"]["bundles"] == 7
+    assert stats["corpus"]["multipage_bundles"] == 1
     assert stats["rag_questions"] >= 4
 
     inbox = demo_dir / "inbox"
     hotovo = demo_dir / "hotovo"
     svgs = sorted(inbox.glob("*.svg"))
-    assert len(svgs) == 7
+    assert len(svgs) == 8
     # Nesmí existovat žádné rastrové fotky
     for ext in ("*.jpg", "*.jpeg", "*.png", "*.heic", "*.webp"):
         assert list(inbox.glob(ext)) == []
@@ -53,6 +55,7 @@ def test_demo_web_server_in_memory_aliases_rag_and_rate_limit(tmp_path):
     inbox = demo_dir / "inbox"
     hotovo = demo_dir / "hotovo"
     aliases_before = (hotovo / korpus.ALIASES_FILENAME).read_text(encoding="utf-8")
+    bundles_before = (hotovo / korpus.BUNDLES_FILENAME).read_text(encoding="utf-8")
 
     server, url = prohlizec.create_web_server(
         hotovo,
@@ -80,10 +83,31 @@ def test_demo_web_server_in_memory_aliases_rag_and_rate_limit(tmp_path):
             assert resp.status == 200
             assert "<svg" in resp.read().decode("utf-8")
 
-        # Export do Wordu funguje
+        # Export do Wordu funguje (celý korpus i jednotlivý svazek)
         with urllib.request.urlopen(f"{base_url}/api/export.docx") as resp:
             assert resp.status == 200
             assert resp.read(2) == b"PK"
+
+        st_b, bundles_res = _http_json(f"{base_url}/api/bundles")
+        assert st_b == 200
+        multipage = [b for b in bundles_res["bundles"] if b["page_count"] > 1]
+        assert len(multipage) == 1
+        assert multipage[0]["source"] == "auto"
+
+        with urllib.request.urlopen(f"{base_url}/api/export.docx?bundle={multipage[0]['id']}") as resp:
+            assert resp.status == 200
+            assert resp.read(2) == b"PK"
+
+        # Úprava svazků v paměti nezmění svazky.json na disku
+        st_u, unlink_res = _http_json(
+            f"{base_url}/api/bundles",
+            method="POST",
+            body={"action": "unlink", "bundle_id": multipage[0]["id"], "pages": multipage[0]["pages"]},
+        )
+        assert st_u == 200
+        assert unlink_res["demo"] is True
+        assert unlink_res["stats"]["multipage_bundles"] == 0
+        assert (hotovo / korpus.BUNDLES_FILENAME).read_text(encoding="utf-8") == bundles_before
 
         # Sloučení aliasu funguje jen v paměti a nezmění aliasy.json na disku
         status, alias_res = _http_json(
