@@ -70,13 +70,13 @@ gcloud storage rsync -r \
   --exclude='(^|/)(\.DS_Store|.*\.tmp)$' \
   web_nahledy "gs://$BUCKET/web_nahledy"
 
-# 2. Výstupy, korpus.db a aliasy.json (bez lokálního HTML prohlížeče a dočasných souborů)
+# 2. Výstupy, korpus.db a aliasy.json (bez lokálního HTML prohlížeče, dávky, exportů a dočasných souborů)
 gcloud storage rsync -r \
   --exclude='(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|_davka\.json|.*\.md|.*\.csv|.*\.tmp|.*\.db-(wal|shm|journal))$' \
   hotovo "gs://$BUCKET/hotovo"
 ```
 
-> **Pozor při ručním rsyncu:** pokud uživatel v cloudu sloučil entity v *Síti vztahů*, změna je uložená v `gs://$BUCKET/hotovo/aliasy.json`. Před ručním nahráním z počítače ji vždy nejprve stáhněte, nebo použijte `nasad_data.py`, který sloučení provede automaticky.
+> **Pozor při ručním rsyncu:** pokud uživatel v cloudu sloučil entity v *Síti vztahů*, změna je uložená v `gs://$BUCKET/hotovo/aliasy.json`. Před ručním nahráním z počítače ji vždy nejprve stáhněte, nebo použijte `nasad_data.py`, který sloučení provede automaticky. Pokud v bucketu z dřívějška zůstal `_davka.json` (příp. `.md`/`.csv`), odstraňte ho ručně z `gs://$BUCKET/hotovo/`.
 
 ---
 
