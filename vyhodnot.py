@@ -897,6 +897,13 @@ def compare_runs(
             "avg_cost_usd": avg_cost,
             "cost_pages": cost_pages,
         })
+
+    non_empty_sets = [{ev.stem for ev in run["evaluations"]} for run in runs if run["evaluations"]]
+    common_stems = set.intersection(*non_empty_sets) if non_empty_sets else set()
+    for run in runs:
+        common_evals = [ev.corrected for ev in run["evaluations"] if ev.stem in common_stems]
+        run["common_corrected"] = aggregate_metrics(common_evals) if common_evals else None
+        run["common_stems"] = sorted(common_stems)
     return runs, all_warnings
 
 
@@ -937,19 +944,66 @@ def format_comparison_report(runs: list[dict], warnings: list[str] | None = None
             f"{_fmt_usd(run['avg_cost_usd']):>11}"
         )
 
+    missing_lines = [
+        f"Chybějící výstupy – {run['label']} ({len(run['missing_outputs'])}): {', '.join(run['missing_outputs'])}"
+        for run in runs
+        if run.get("missing_outputs")
+    ]
+
     out.append("")
+    if missing_lines:
+        out.extend(missing_lines)
+        out.append("")
+
     if valid_runs:
-        best_norm = min(valid_runs, key=lambda item: (item["corrected"]["norm_cer"], item["corrected"]["cer"]))
-        best_dip = min(valid_runs, key=lambda item: (item["corrected"]["cer"], item["corrected"]["norm_cer"]))
-        out.append(
-            f"Nejnižší norm. CER: {best_norm['label']} ({_pct(best_norm['corrected']['norm_cer'])}, "
-            f"cena/str. {_fmt_usd(best_norm['avg_cost_usd'])})"
-        )
-        if best_dip["label"] != best_norm["label"]:
+        has_evals = all("evaluations" in run for run in valid_runs)
+        if has_evals:
+            stem_sets = [{ev.stem for ev in run["evaluations"]} for run in valid_runs]
+            uniform_coverage = len({frozenset(s) for s in stem_sets}) <= 1
+            common_stems = set.intersection(*stem_sets) if stem_sets else set()
+        else:
+            cov_keys = [
+                (run["corrected"]["documents"], tuple(sorted(run.get("missing_outputs") or ())))
+                for run in valid_runs
+            ]
+            uniform_coverage = len(set(cov_keys)) <= 1
+            common_stems = set()
+
+        if uniform_coverage:
+            best_norm = min(valid_runs, key=lambda item: (item["corrected"]["norm_cer"], item["corrected"]["cer"]))
+            best_dip = min(valid_runs, key=lambda item: (item["corrected"]["cer"], item["corrected"]["norm_cer"]))
             out.append(
-                f"Nejnižší diplomatické CER: {best_dip['label']} ({_pct(best_dip['corrected']['cer'])}, "
-                f"cena/str. {_fmt_usd(best_dip['avg_cost_usd'])})"
+                f"Nejnižší norm. CER: {best_norm['label']} ({_pct(best_norm['corrected']['norm_cer'])}, "
+                f"cena/str. {_fmt_usd(best_norm['avg_cost_usd'])})"
             )
+            if best_dip["label"] != best_norm["label"]:
+                out.append(
+                    f"Nejnižší diplomatické CER: {best_dip['label']} ({_pct(best_dip['corrected']['cer'])}, "
+                    f"cena/str. {_fmt_usd(best_dip['avg_cost_usd'])})"
+                )
+        elif has_evals and common_stems:
+            ranked = []
+            for run in valid_runs:
+                agg = run.get("common_corrected")
+                if agg is None or agg.get("documents") != len(common_stems):
+                    agg = aggregate_metrics([ev.corrected for ev in run["evaluations"] if ev.stem in common_stems])
+                ranked.append((run, agg))
+            best_norm_run, best_norm_agg = min(ranked, key=lambda pair: (pair[1]["norm_cer"], pair[1]["cer"]))
+            best_dip_run, best_dip_agg = min(ranked, key=lambda pair: (pair[1]["cer"], pair[1]["norm_cer"]))
+            out.append(
+                f"Poznámka: Varianty mají rozdílné pokrytí – pořadí je spočítáno jen nad společnými listinami ({len(common_stems)})."
+            )
+            out.append(
+                f"Nejnižší norm. CER (společné listiny): {best_norm_run['label']} ({_pct(best_norm_agg['norm_cer'])}, "
+                f"cena/str. {_fmt_usd(best_norm_run['avg_cost_usd'])})"
+            )
+            if best_dip_run["label"] != best_norm_run["label"]:
+                out.append(
+                    f"Nejnižší diplomatické CER (společné listiny): {best_dip_run['label']} ({_pct(best_dip_agg['cer'])}, "
+                    f"cena/str. {_fmt_usd(best_dip_run['avg_cost_usd'])})"
+                )
+        else:
+            out.append("Pořadí variant nelze určit: varianty nemají společnou množinu vyhodnocených listin.")
     else:
         out.append("Žádná varianta nemá vyhodnotitelné výstupy proti zadanému ground_truth.")
     out.append("Normalizace: bez [?], malá písmena, bez interpunkce, sjednocené mezery.")

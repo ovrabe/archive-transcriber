@@ -75,6 +75,61 @@ def stored_transcription(output_dir: Path, stem: str) -> tuple:
     return None, None
 
 
+def _pending_outputs_path(output_dir: Path, stem: str) -> Path:
+    return output_dir / f".{stem}.pending"
+
+
+def _recover_derived_outputs(output_dir: Path, stem: str, record_path: Path, output_path: Path) -> tuple[bool, bool]:
+    """Z uloženého JSON záznamu doplní chybějící .md a řádek v naklady.csv bez volání API.
+
+    Vrátí (valid_record, repaired_any). Neplatný/cizí soubor bezpečně přeskočí beze změny.
+    """
+    pending_path = _pending_outputs_path(output_dir, stem)
+    pending_state: dict | None = None
+    if pending_path.exists():
+        try:
+            loaded = json.loads(pending_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                pending_state = loaded
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            pending_state = {"md": False, "cost": False}
+
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("analysis"), dict)
+            or not isinstance(record.get("entities"), dict)
+        ):
+            return False, False
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return False, False
+
+    repaired = False
+    need_md = not output_path.exists() or (pending_state is not None and not pending_state.get("md"))
+    if need_md:
+        rejstrik.atomic_write_text(output_path, export_md.render(record), encoding="utf-8")
+        if pending_state is not None:
+            pending_state["md"] = True
+            rejstrik.atomic_write_text(pending_path, json.dumps(pending_state), encoding="utf-8")
+        repaired = True
+
+    cost_pending = pending_state is not None and not pending_state.get("cost")
+    raw_offset = pending_state.get("cost_byte_offset") if pending_state is not None else None
+    cost_byte_offset = raw_offset if isinstance(raw_offset, int) else None
+    if naklady.ensure_logged_from_record(
+        output_dir / "naklady.csv",
+        record,
+        force_if_pending=cost_pending,
+        cost_byte_offset=cost_byte_offset,
+    ):
+        repaired = True
+
+    if pending_path.exists():
+        pending_path.unlink(missing_ok=True)
+    return True, repaired
+
+
 def find_images(inbox_dir: Path, only_file: str) -> list:
     if only_file:
         candidates = [inbox_dir / only_file]
@@ -150,13 +205,29 @@ def main(argv: list = None) -> int:
     args.vystup.mkdir(parents=True, exist_ok=True)
     failures = 0
     pages = []  # spotřeba každé zpracované strany, pro souhrn na konci
+    repaired_any = False
+    has_valid_records = False
 
     for index, image_path in enumerate(images):
         output_path = args.vystup / f"{image_path.stem}.md"
         record_path = args.vystup / f"{image_path.stem}.json"
-        # Hotová je strana se záznamem JSON; samotné .md (starý formát) znamená zpracovat znovu.
+        # Hotová je strana se záznamem JSON; chybějící odvozené výstupy (.md, naklady.csv) doplníme bez API.
         if record_path.exists() and not args.znovu:
-            print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
+            try:
+                is_valid, was_repaired = _recover_derived_outputs(
+                    args.vystup, image_path.stem, record_path, output_path
+                )
+            except Exception as error:
+                failures += 1
+                print(f"✗ {image_path.name} (obnova výstupů): {type(error).__name__}: {error}")
+                continue
+            if is_valid:
+                has_valid_records = True
+            if was_repaired:
+                repaired_any = True
+                print(f"✓ {image_path.name}: doplněny chybějící výstupy z uloženého JSON bez volání API")
+            else:
+                print(f"– {image_path.name}: už zpracováno, přeskakuji (--znovu pro nový přepis)")
             continue
         stored_model = ""
         if args.jen_claude:
@@ -210,17 +281,48 @@ def main(argv: list = None) -> int:
             entities_model=entity_usage.model if entity_usage is not None else "—",
             prompt_ver=modely.prompt_version(translit_only=args.jen_prepis),
         )
+        log_path = args.vystup / "naklady.csv"
+        try:
+            cost_byte_offset: int | None = log_path.stat().st_size if log_path.is_file() else 0
+        except OSError:
+            cost_byte_offset = None
+        pending_path = _pending_outputs_path(args.vystup, image_path.stem)
+        rejstrik.atomic_write_text(
+            pending_path,
+            json.dumps({"md": False, "cost": False, "cost_byte_offset": cost_byte_offset}),
+            encoding="utf-8",
+        )
         rejstrik.atomic_write_text(record_path, json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        rejstrik.atomic_write_text(output_path, export_md.render(record), encoding="utf-8")
-        naklady.append_to_log(args.vystup / "naklady.csv", image_path.name, usages)
+        has_valid_records = True
+        try:
+            rejstrik.atomic_write_text(output_path, export_md.render(record), encoding="utf-8")
+            rejstrik.atomic_write_text(
+                pending_path,
+                json.dumps({"md": True, "cost": False, "cost_byte_offset": cost_byte_offset}),
+                encoding="utf-8",
+            )
+            naklady.append_to_log(log_path, image_path.name, usages, log_date=record["processed"])
+            pending_path.unlink(missing_ok=True)
+        except Exception as error:
+            failures += 1
+            print(f"✗ {image_path.name} (zápis výstupů): {type(error).__name__}: {error}")
+            continue
         pages.append(usages)
         cost = naklady.page_cost(usages)
         print(f"✓ {image_path.name} → {args.vystup.name}/{output_path.name}"
               + (f" ({cost:.4f} USD)" if cost is not None else ""))
 
-    if pages:
+    need_aggregates = bool(pages or repaired_any) or (
+        has_valid_records
+        and (
+            not (args.vystup / "index.csv").exists()
+            or not (args.vystup / "prohlizec.html").exists()
+        )
+    )
+    if need_aggregates:
         rejstrik.write_index(args.vystup)
         prohlizec.write_viewer(args.vystup, args.inbox)
+    if pages:
         print("\n" + naklady.summary(pages))
     return 1 if failures else 0
 

@@ -346,7 +346,13 @@ def hybrid_search(
         # 2. Vektorová podobnost přes numpy (pokud jsou v DB embeddingy a je čím embedovat dotaz)
         vec_scores: dict[int, float] = {}
         used_embeddings = False
-        embedded_rows = [r for r in chunk_rows if r["embedding"] is not None and int(r["embedding_dim"] or 0) > 0]
+        query_model = model or embedding_model()
+        embedded_rows = [
+            r for r in chunk_rows
+            if r["embedding"] is not None
+            and int(r["embedding_dim"] or 0) > 0
+            and str(r["embedding_model"] or "") == query_model
+        ]
         if embedded_rows and (embed_fn is not None or client is not None or _has_gemini_key()):
             try:
                 if embed_fn is not None:
@@ -354,14 +360,18 @@ def hybrid_search(
                 else:
                     q_vecs = embed_texts(
                         [clean_q],
-                        model=model or embedding_model(),
+                        model=query_model,
                         task_type="RETRIEVAL_QUERY",
                         client=client,
                     )
                 if q_vecs:
                     q_arr = np.asarray(q_vecs[0], dtype=np.float32).ravel()
                     q_dim = int(q_arr.shape[0])
-                    matching_rows = [r for r in embedded_rows if int(r["embedding_dim"]) == q_dim]
+                    matching_rows = [
+                        r for r in embedded_rows
+                        if int(r["embedding_dim"]) == q_dim
+                        and str(r["embedding_model"] or "") == query_model
+                    ]
                     if matching_rows:
                         matrix = np.vstack([_blob_to_vector(bytes(r["embedding"])) for r in matching_rows])
                         sims = _cosine_similarities(matrix, q_arr)

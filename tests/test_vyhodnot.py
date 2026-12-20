@@ -374,3 +374,45 @@ def test_cli_compare_multiple_runs_with_costs(tmp_path, capsys):
         "--ground-truth", str(gt),
         "--porovnej", f"chybi={tmp_path / 'neexistuje'}",
     ]) == 1
+
+
+def test_compare_runs_ranks_only_over_common_documents_and_lists_missing(tmp_path):
+    gt = tmp_path / "ground_truth"
+    gt.mkdir()
+    (gt / "lehka.txt").write_text("Demnach wir unsern getrewen", encoding="utf-8")
+    (gt / "tezka.txt").write_text("V. S. me mande auisar luego desde Bruselas", encoding="utf-8")
+
+    # Varianta 'nekompletni' má jen lehkou listinu (s drobnou chybou), těžkou listinu vůbec nezpracovala.
+    incomplete = tmp_path / "nekompletni"
+    incomplete.mkdir()
+    _write_json_record(incomplete, "lehka.jpg", corrected="Demnach wir unsern getreuen")
+
+    # Varianta 'kompletni' má lehkou listinu bez chyby (0 % CER), ale na těžké má chyby -> celkové CER je vyšší,
+    # ovšem na společné množině {'lehka'} je prokazatelně lepší než 'nekompletni'.
+    complete = tmp_path / "kompletni"
+    complete.mkdir()
+    _write_json_record(complete, "lehka.jpg", corrected="Demnach wir unsern getrewen")
+    _write_json_record(complete, "tezka.jpg", corrected="X. X. xx xxxxx xxxxxx xxxxx xxxxx Bruselas")
+
+    runs, warnings = vyhodnot.compare_runs(
+        [("nekompletni", incomplete), ("kompletni", complete)],
+        gt,
+    )
+    report = vyhodnot.format_comparison_report(runs, warnings)
+    assert "Chybějící výstupy – nekompletni (1): tezka" in report
+    assert "společnými listinami (1)" in report
+    assert "Nejnižší norm. CER (společné listiny): kompletni" in report
+
+    # Disjunktní pokrytí (žádná společná listina) nesmí vypsat falešného vítěze.
+    only_hard = tmp_path / "jen_tezka"
+    only_hard.mkdir()
+    _write_json_record(only_hard, "tezka.jpg", corrected="V. S. me mande auisar luego desde Bruselas")
+    disjoint_runs, _ = vyhodnot.compare_runs(
+        [("jen_lehka", incomplete), ("jen_tezka", only_hard)],
+        gt,
+    )
+    disjoint_report = vyhodnot.format_comparison_report(disjoint_runs)
+    assert "Chybějící výstupy – jen_lehka (1): tezka" in disjoint_report
+    assert "Chybějící výstupy – jen_tezka (1): lehka" in disjoint_report
+    assert "Nejnižší norm. CER" not in disjoint_report
+    assert "Pořadí variant nelze určit" in disjoint_report

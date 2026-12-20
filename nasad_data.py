@@ -27,6 +27,10 @@ import rag
 
 PROJECT_DIR = Path(__file__).parent
 GCS_RSYNC_HOTOVO_EXCLUDE = r"(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|_davka\.json|.*\.md|.*\.csv|.*\.tmp|.*\.db-(wal|shm|journal))$"
+GCS_RSYNC_HOTOVO_GENERATION_EXCLUDE = (
+    r"(^|/)(\.DS_Store|_nahledy/.*|prohlizec\.html|_davka\.json|"
+    r"aliasy\.json|svazky\.json|.*\.md|.*\.csv|.*\.tmp|.*\.db-(wal|shm|journal))$"
+)
 GCS_RSYNC_NAHLEDY_EXCLUDE = r"(^|/)(\.DS_Store|.*\.tmp)$"
 
 
@@ -36,6 +40,10 @@ class GcsError(RuntimeError):
 
 class GcsNotFoundError(GcsError):
     """Požadovaný objekt v Google Cloud Storage neexistuje."""
+
+
+class GcsPreconditionError(GcsError):
+    """Objekt v Google Cloud Storage byl mezitím změněn (nesouhlasí generace objektu)."""
 
 
 def normalize_gcs_uri(bucket: str) -> str:
@@ -336,6 +344,61 @@ class GcloudStorageBackend:
         """Stáhne hotovo/svazky.json z GCS. Vrátí False jen pokud soubor ještě neexistuje."""
         return self._download_hotovo_json(base_uri, korpus.BUNDLES_FILENAME, dest)
 
+    def download_hotovo_json_with_generation(self, base_uri: str, filename: str, dest: Path) -> tuple[bool, str]:
+        """Stáhne hotovo/<filename> z GCS v konkrétní generaci; vrátí (nalezeno, generace_nebo_'0')."""
+        bucket_name = base_uri.removeprefix("gs://").split("/", 1)[0]
+        bucket_root = f"gs://{bucket_name}"
+
+        desc = self._run(["buckets", "describe", bucket_root, "--format=value(name)"])
+        if desc.returncode != 0:
+            detail = (desc.stderr or desc.stdout or "").strip()
+            raise GcsError(f"Nelze přistoupit k bucketu {bucket_root}: {detail or 'neznámá chyba'}")
+
+        remote_obj = f"{base_uri}/hotovo/{filename}"
+        obj_desc = self._run(["objects", "describe", remote_obj, "--format=value(generation)"])
+        if obj_desc.returncode != 0:
+            err_text = f"{obj_desc.stderr or ''}\n{obj_desc.stdout or ''}".strip()
+            lowered = err_text.lower()
+            if any(marker in lowered for marker in ("matched no objects", "not found", "404")):
+                return False, "0"
+            raise GcsError(f"Chyba při zjišťování generace {remote_obj}: {err_text or 'neznámá chyba'}")
+
+        raw_gen = (obj_desc.stdout or "").strip()
+        generation = raw_gen.splitlines()[0].strip() if raw_gen else ""
+        if not generation or not generation.isdigit():
+            raise GcsError(f"Neplatná generace GCS objektu {remote_obj}: {obj_desc.stdout!r}")
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        versioned_obj = f"{remote_obj}#{generation}"
+        cp = self._run(["cp", versioned_obj, str(dest)])
+        if cp.returncode != 0:
+            err_text = f"{cp.stderr or ''}\n{cp.stdout or ''}".strip()
+            raise GcsError(f"Chyba při stahování {versioned_obj}: {err_text or 'neznámá chyba'}")
+        return True, generation
+
+    def upload_hotovo_if_generation_match(
+        self,
+        base_uri: str,
+        filename: str,
+        local_path: Path,
+        expected_generation: str,
+    ) -> None:
+        """Podmíněně nahraje hotovo/<filename> do GCS pouze pokud se vzdálená generace nezměnila."""
+        gen = str(expected_generation).strip()
+        if not gen.isdigit():
+            raise ValueError(f"Neplatná očekávaná generace GCS objektu: {expected_generation!r}")
+        remote_obj = f"{base_uri}/hotovo/{filename}"
+        res = self._run(["cp", f"--if-generation-match={gen}", str(local_path), remote_obj])
+        if res.returncode == 0:
+            return
+        err_text = f"{res.stderr or ''}\n{res.stdout or ''}".strip()
+        lowered = err_text.lower()
+        if any(marker in lowered for marker in ("412", "precondition", "conditionnotmet", "if-generation-match")):
+            raise GcsPreconditionError(
+                f"Vzdálený soubor {remote_obj} byl během nasazení změněn z webu (očekávána generace {gen})."
+            )
+        raise GcsError(f"Chyba při nahrávání {remote_obj}: {err_text or 'neznámá chyba'}")
+
     def rsync_dir(
         self,
         local_dir: Path,
@@ -439,48 +502,74 @@ def deploy_data(
                 raise RuntimeError(f"Generování náhledů selhalo u {preview_stats['failed']} souborů.")
 
     # 2. Stažení vzdáleného aliasy.json a svazky.json a bezpečné sloučení (vzdálené UI vyhrává)
-    with tempfile.TemporaryDirectory(prefix="archiv_aliasy_") as tmp_dir:
-        tmp_remote = Path(tmp_dir) / korpus.ALIASES_FILENAME
-        remote_found = gcs.download_alias_file(base_uri, tmp_remote)
-        remote_aliases = load_aliases_file(tmp_remote) if remote_found else {t: {} for t in korpus.ENTITY_TYPES}
+    download_with_gen_fn = getattr(gcs, "download_hotovo_json_with_generation", None)
+    upload_if_gen_fn = getattr(gcs, "upload_hotovo_if_generation_match", None)
+    use_generation_sync = callable(download_with_gen_fn) and callable(upload_if_gen_fn)
 
-        tmp_remote_bundles = Path(tmp_dir) / korpus.BUNDLES_FILENAME
-        download_bundles_fn = getattr(gcs, "download_bundles_file", None)
-        bundles_remote_found = bool(download_bundles_fn(base_uri, tmp_remote_bundles)) if callable(download_bundles_fn) else False
-        remote_bundles = load_bundles_file(tmp_remote_bundles) if bundles_remote_found else korpus._empty_bundles()
+    def _sync_remote_metadata(base_local_aliases: dict, base_local_bundles: dict) -> tuple[dict, str | None, dict, str | None]:
+        with tempfile.TemporaryDirectory(prefix="archiv_aliasy_") as tmp_dir:
+            tmp_remote = Path(tmp_dir) / korpus.ALIASES_FILENAME
+            if use_generation_sync:
+                rem_found, al_gen = download_with_gen_fn(base_uri, korpus.ALIASES_FILENAME, tmp_remote)
+            else:
+                rem_found = gcs.download_alias_file(base_uri, tmp_remote)
+                al_gen = None
+            rem_aliases = load_aliases_file(tmp_remote) if rem_found else {t: {} for t in korpus.ENTITY_TYPES}
+
+            tmp_remote_bundles = Path(tmp_dir) / korpus.BUNDLES_FILENAME
+            if use_generation_sync:
+                bnd_found, bnd_gen = download_with_gen_fn(base_uri, korpus.BUNDLES_FILENAME, tmp_remote_bundles)
+            else:
+                download_bundles_fn = getattr(gcs, "download_bundles_file", None)
+                bnd_found = bool(download_bundles_fn(base_uri, tmp_remote_bundles)) if callable(download_bundles_fn) else False
+                bnd_gen = None
+            rem_bundles = load_bundles_file(tmp_remote_bundles) if bnd_found else korpus._empty_bundles()
+
+        m_aliases, al_rep = merge_aliases(base_local_aliases, rem_aliases)
+        al_rep["remote_found"] = rem_found
+
+        local_al_path = output_dir / korpus.ALIASES_FILENAME
+        disk_aliases_differ = local_al_path.exists() and load_aliases_file(local_al_path) != m_aliases
+        if not dry_run and (
+            al_rep["changed_local"]
+            or disk_aliases_differ
+            or (rem_found and not local_al_path.exists())
+            or (not local_al_path.exists() and al_rep["total"] > 0)
+        ):
+            korpus.save_aliases(output_dir, m_aliases)
+
+        m_bundles, bnd_rep = merge_bundles(base_local_bundles, rem_bundles)
+        bnd_rep["remote_found"] = bnd_found
+
+        local_bnd_path = output_dir / korpus.BUNDLES_FILENAME
+        disk_bundles_differ = local_bnd_path.exists() and load_bundles_file(local_bnd_path) != m_bundles
+        if not dry_run and (
+            bnd_rep["changed_local"]
+            or disk_bundles_differ
+            or (bnd_found and not local_bnd_path.exists())
+            or (not local_bnd_path.exists() and (bnd_rep["total_groups"] > 0 or bnd_rep["total_unlinked"] > 0))
+        ):
+            korpus.save_bundles(output_dir, m_bundles)
+
+        return al_rep, al_gen, bnd_rep, bnd_gen
 
     local_aliases = parse_aliases_payload(korpus.load_aliases(output_dir))
-    merged_aliases, alias_report = merge_aliases(local_aliases, remote_aliases)
-    alias_report["remote_found"] = remote_found
-
-    local_alias_path = output_dir / korpus.ALIASES_FILENAME
-    if not dry_run and (
-        alias_report["changed_local"]
-        or (remote_found and not local_alias_path.exists())
-        or (not local_alias_path.exists() and alias_report["total"] > 0)
-    ):
-        korpus.save_aliases(output_dir, merged_aliases)
-
     local_bundles = korpus.load_bundles(output_dir)
-    merged_bundles, bundle_report = merge_bundles(local_bundles, remote_bundles)
-    bundle_report["remote_found"] = bundles_remote_found
-
-    local_bundles_path = output_dir / korpus.BUNDLES_FILENAME
-    if not dry_run and (
-        bundle_report["changed_local"]
-        or (bundles_remote_found and not local_bundles_path.exists())
-        or (not local_bundles_path.exists() and (bundle_report["total_groups"] > 0 or bundle_report["total_unlinked"] > 0))
-    ):
-        korpus.save_bundles(output_dir, merged_bundles)
+    alias_report, alias_gen, bundle_report, bundles_gen = _sync_remote_metadata(local_aliases, local_bundles)
 
     # 3. Přestavba korpus.db + inkrementální embeddingy
+    def _rebuild_corpus_and_embeddings() -> tuple[dict | None, dict | None]:
+        c_stats = korpus.build_corpus(output_dir)
+        e_stats = None
+        if not skip_embeddings:
+            db_path = output_dir / korpus.DB_FILENAME
+            e_stats = rag.sync_embeddings(db_path, embed_fn=embed_fn)
+        return c_stats, e_stats
+
     corpus_stats = None
     embedding_stats = None
     if not dry_run:
-        corpus_stats = korpus.build_corpus(output_dir)
-        if not skip_embeddings:
-            db_path = output_dir / korpus.DB_FILENAME
-            embedding_stats = rag.sync_embeddings(db_path, embed_fn=embed_fn)
+        corpus_stats, embedding_stats = _rebuild_corpus_and_embeddings()
 
     # 4. Kontrola souhrnného objemu pro GCS Always Free (5 GB)
     previews_bytes = nahledy.dir_size_bytes(previews_dir, ignore_hidden=True) if not skip_previews else 0
@@ -488,7 +577,7 @@ def deploy_data(
     total_upload_bytes = previews_bytes + hotovo_bytes
     over_limit = total_upload_bytes > int(limit_gb * (1024 ** 3))
 
-    # 5. Nahrání do GCS (nejdřív náhledy, potom korpus a JSONy)
+    # 5. Nahrání do GCS (nejdřív náhledy, potom podmíněný zápis aliasy.json/svazky.json a rsync korpusu)
     if not dry_run:
         if not skip_previews:
             gcs.rsync_dir(
@@ -497,10 +586,33 @@ def deploy_data(
                 exclude_regex=GCS_RSYNC_NAHLEDY_EXCLUDE,
                 delete_unmatched=delete_unmatched,
             )
+
+        if use_generation_sync:
+            local_alias_path = output_dir / korpus.ALIASES_FILENAME
+            local_bundles_path = output_dir / korpus.BUNDLES_FILENAME
+            for attempt in range(2):
+                try:
+                    if local_alias_path.is_file():
+                        upload_if_gen_fn(base_uri, korpus.ALIASES_FILENAME, local_alias_path, alias_gen or "0")
+                    if local_bundles_path.is_file():
+                        upload_if_gen_fn(base_uri, korpus.BUNDLES_FILENAME, local_bundles_path, bundles_gen or "0")
+                    break
+                except GcsPreconditionError:
+                    if attempt >= 1:
+                        raise
+                    alias_report, alias_gen, bundle_report, bundles_gen = _sync_remote_metadata(
+                        local_aliases, local_bundles
+                    )
+                    corpus_stats, embedding_stats = _rebuild_corpus_and_embeddings()
+                    hotovo_bytes = _output_upload_size_bytes(output_dir)
+                    total_upload_bytes = previews_bytes + hotovo_bytes
+                    over_limit = total_upload_bytes > int(limit_gb * (1024 ** 3))
+
+        hotovo_exclude = GCS_RSYNC_HOTOVO_GENERATION_EXCLUDE if use_generation_sync else GCS_RSYNC_HOTOVO_EXCLUDE
         gcs.rsync_dir(
             output_dir,
             f"{base_uri}/hotovo",
-            exclude_regex=GCS_RSYNC_HOTOVO_EXCLUDE,
+            exclude_regex=hotovo_exclude,
             delete_unmatched=delete_unmatched,
         )
 

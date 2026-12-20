@@ -329,6 +329,13 @@ def test_aliases_structured_flat_transitive_and_rejstrik_skips(tmp_path, capsys)
     hits = korpus.search_corpus(output / "korpus.db", query="Frantisek")
     assert {r["image"] for r in hits["results"]} == {"listina1.jpg", "listina2.jpg"}
 
+    # Uložení nového aliasu jiného typu (person) nesmí ztratit ploché aliasy (_flat, např. Vtrecq -> Utrecht).
+    korpus.add_alias(output, "person", ["Baron de Lambeye"], "Lambeye, Baron")
+    reloaded = korpus.load_aliases(output)
+    assert reloaded["_flat"] == {"Vtrecq": "Utrecht"}
+    assert reloaded["person"]["Baron de Lambeye"] == "Lambeye, Baron"
+    assert korpus.resolve_alias("place", "", "Vtrecq", reloaded) == "Utrecht"
+
 
 def test_get_graph_filters_and_timeline_summaries(tmp_path):
     output = tmp_path / "hotovo"
