@@ -532,3 +532,61 @@ def test_firebase_web_server_auth_flow_gcs_and_ask_limit(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_logout_failure_keeps_session_ui_consistent():
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node není k dispozici")
+
+    template_path = Path(__file__).resolve().parent.parent / "sablony" / "prohlizec.html"
+    html = template_path.read_text(encoding="utf-8")
+    match = re.search(r"async function handleLogout\(\)\s*\{.*?\n\}", html, flags=re.S)
+    assert match, "handleLogout nebyla v šabloně nalezena"
+    fn_src = match.group(0)
+
+    script = f"""
+const assert = require("node:assert/strict");
+{fn_src}
+
+async function runCase(fetchImpl) {{
+  const btn = {{ disabled: false }};
+  const calls = {{ alerts: [], showAuth: [], signOut: 0 }};
+  global.fetch = fetchImpl;
+  global.$ = (id) => (id === "btn-logout" ? btn : null);
+  global.window = {{ alert: (msg) => calls.alerts.push(msg) }};
+  global.fbState = {{ fbAuth: {{}}, authMod: {{ signOut: async () => {{ calls.signOut += 1; }} }} }};
+  global.showAuthScreen = (msg) => calls.showAuth.push(msg);
+  await handleLogout();
+  return {{ btnDisabled: btn.disabled, ...calls }};
+}}
+
+(async () => {{
+  const failHttp = await runCase(async () => ({{ ok: false, status: 500 }}));
+  assert.equal(failHttp.alerts.length, 1);
+  assert.match(failHttp.alerts[0], /500/);
+  assert.deepEqual(failHttp.showAuth, []);
+  assert.equal(failHttp.signOut, 0);
+  assert.equal(failHttp.btnDisabled, false);
+
+  const failNet = await runCase(async () => {{ throw new Error("network down"); }});
+  assert.equal(failNet.alerts.length, 1);
+  assert.match(failNet.alerts[0], /network down/);
+  assert.deepEqual(failNet.showAuth, []);
+  assert.equal(failNet.signOut, 0);
+  assert.equal(failNet.btnDisabled, false);
+
+  const ok = await runCase(async () => ({{ ok: true, status: 200 }}));
+  assert.deepEqual(ok.alerts, []);
+  assert.deepEqual(ok.showAuth, [""]);
+  assert.equal(ok.signOut, 1);
+  assert.equal(ok.btnDisabled, false);
+}})().catch((err) => {{ console.error(err); process.exit(1); }});
+"""
+    proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"node selhal:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+

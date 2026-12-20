@@ -651,6 +651,9 @@ class _QuietHandler(SimpleHTTPRequestHandler):
                 except drive_store.DriveFileTooLargeError as exc:
                     self._send_json(413, {"error": str(exc)})
                     return
+                except drive_store.DriveUnsupportedMediaTypeError as exc:
+                    self._send_json(415, {"error": str(exc)})
+                    return
                 except drive_store.DriveError as exc:
                     self._send_json(503, {"error": str(exc)})
                     return

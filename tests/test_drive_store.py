@@ -483,3 +483,88 @@ def test_drive_modes_original_only_and_drive_only(tmp_path):
         srv2.server_close()
         t2.join(timeout=2)
 
+
+def test_drive_store_rejects_non_raster_original_types(tmp_path):
+    inbox = tmp_path / "web_nahledy"
+    output = tmp_path / "hotovo"
+    inbox.mkdir()
+    output.mkdir()
+    _write_record(output, "podvrzene_html.jpg")
+
+    valid_jpg = _make_jpeg_bytes(40, 30)
+    valid_heic = _make_heic_bytes(40, 30)
+    png_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), (10, 20, 30)).save(png_buf, format="PNG")
+    valid_png = png_buf.getvalue()
+    webp_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), (30, 20, 10)).save(webp_buf, format="WEBP")
+    valid_webp = webp_buf.getvalue()
+    gif_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), (20, 30, 10)).save(gif_buf, format="GIF")
+    valid_gif = gif_buf.getvalue()
+
+    session = _FakeDriveSession(
+        folders={
+            "root_1": [
+                {"id": "f_html_hdr", "name": "podvrzene_html.jpg", "mimeType": "image/jpeg", "size": "40"},
+                {"id": "f_svg_hdr", "name": "vektor.jpg", "mimeType": "image/jpeg", "size": "40"},
+                {"id": "f_html_meta", "name": "meta_html.jpg", "mimeType": "text/html", "size": "40"},
+                {"id": "f_svg_meta", "name": "meta_svg.jpg", "mimeType": "image/svg+xml", "size": "40"},
+                {"id": "f_html_heic", "name": "falesny.heic", "mimeType": "image/heic", "size": "40"},
+                {"id": "f_bin_html", "name": "bin_html.jpg", "mimeType": "application/octet-stream", "size": "40"},
+                {"id": "f_bin_jpg", "name": "bin_ok.jpg", "mimeType": "application/octet-stream", "size": str(len(valid_jpg))},
+                {"id": "f_heic_as_jpg", "name": "mobil_spatne_mime.heic", "mimeType": "image/jpeg", "size": str(len(valid_heic))},
+                {"id": "f_jpg_alias", "name": "alias.jpg", "mimeType": "image/jpg", "size": str(len(valid_jpg))},
+                {"id": "f_png", "name": "ok.png", "mimeType": "image/png", "size": str(len(valid_png))},
+                {"id": "f_webp", "name": "ok.webp", "mimeType": "image/webp", "size": str(len(valid_webp))},
+                {"id": "f_gif", "name": "ok.gif", "mimeType": "image/gif", "size": str(len(valid_gif))},
+            ]
+        },
+        contents={
+            "f_html_hdr": (b"<script>alert(1)</script>", "text/html; charset=utf-8"),
+            "f_svg_hdr": (b"<svg onload=alert(1)></svg>", "image/svg+xml"),
+            "f_html_meta": (b"<script>alert(2)</script>", "application/octet-stream"),
+            "f_svg_meta": (b"<svg onload=alert(2)></svg>", "application/octet-stream"),
+            "f_html_heic": (b"<script>alert(3)</script>", "image/heic"),
+            "f_bin_html": (b"<html><body>x</body></html>", "application/octet-stream"),
+            "f_bin_jpg": (valid_jpg, "application/octet-stream"),
+            "f_heic_as_jpg": (valid_heic, "image/jpeg"),
+            "f_jpg_alias": (valid_jpg, "image/jpg"),
+            "f_png": (valid_png, "image/png"),
+            "f_webp": (valid_webp, "image/webp"),
+            "f_gif": (valid_gif, "image/gif"),
+        },
+    )
+    store = drive_store.DriveStore("root_1", session=session)
+
+    for bad_name in ("podvrzene_html.jpg", "vektor.jpg", "meta_html.jpg", "meta_svg.jpg", "falesny.heic", "bin_html.jpg"):
+        with pytest.raises(drive_store.DriveUnsupportedMediaTypeError):
+            store.fetch_original_image(bad_name)
+
+    assert store.fetch_original_image("bin_ok.jpg") == (valid_jpg, "image/jpeg")
+    converted_data, converted_ctype = store.fetch_original_image("mobil_spatne_mime.heic")
+    assert converted_ctype == "image/jpeg"
+    with Image.open(io.BytesIO(converted_data)) as img:
+        assert img.format == "JPEG"
+        assert img.size == (40, 30)
+    assert store.fetch_original_image("alias.jpg") == (valid_jpg, "image/jpeg")
+    assert store.fetch_original_image("ok.png") == (valid_png, "image/png")
+    assert store.fetch_original_image("ok.webp") == (valid_webp, "image/webp")
+    assert store.fetch_original_image("ok.gif") == (valid_gif, "image/gif")
+
+    srv, url = prohlizec.create_web_server(output, inbox, port=0, drive=store)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = url.rsplit("/", 2)[0]
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(f"{base}/api/photo/original?image=podvrzene_html.jpg", timeout=5)
+        assert exc_info.value.code == 415
+        body = exc_info.value.read()
+        assert b"<script>" not in body
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=2)
+
+
