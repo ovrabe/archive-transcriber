@@ -503,9 +503,20 @@ async function startGoogleLogin() {
 }
 
 async function handleLogout() {
+  const btn = $("btn-logout");
+  if (btn) btn.disabled = true;
   try {
-    await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
-  } catch {}
+    const res = await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+  } catch (err) {
+    const msg = `Odhlášení se nezdařilo (${err?.message || "chyba spojení"}). Relace zůstala aktivní — zkuste to prosím znovu.`;
+    window.alert(msg);
+    return;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
   if (fbState) {
     try { await fbState.authMod.signOut(fbState.fbAuth); } catch {}
   }

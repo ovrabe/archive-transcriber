@@ -19,7 +19,7 @@ from urllib.parse import quote
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 import gcs_store
 import modely  # noqa: F401 - registruje HEIC/HEIF opener přes pillow_heif
@@ -33,7 +33,39 @@ DEFAULT_DRIVE_MODE = "fallback"
 DEFAULT_INDEX_TTL_SECONDS = 600
 DEFAULT_MAX_IMAGE_BYTES = 30 * 1024 * 1024  # 30 MiB
 DEFAULT_MAX_SUBFOLDER_DEPTH = 6
+ALLOWED_ORIGINAL_IMAGE_MIME_TYPES = frozenset(
+    {
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+    }
+)
+_HEIF_MIME_TYPES = frozenset(
+    {
+        "image/heic",
+        "image/heif",
+        "image/heic-sequence",
+        "image/heif-sequence",
+    }
+)
+_PIL_FORMAT_TO_MIME = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+}
 _FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
+
+
+def _sniff_raster_mime(data: bytes) -> str | None:
+    """Ověří podle skutečného obsahu, zda jde o povolený rastrový obrázek."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            fmt = (img.format or "").upper()
+    except (UnidentifiedImageError, OSError):
+        return None
+    return _PIL_FORMAT_TO_MIME.get(fmt)
 
 
 class DriveError(RuntimeError):
@@ -42,6 +74,10 @@ class DriveError(RuntimeError):
 
 class DriveFileTooLargeError(DriveError):
     """Soubor na Google Disku překročil povolený velikostní limit."""
+
+
+class DriveUnsupportedMediaTypeError(DriveError):
+    """Soubor na Google Disku nemá povolený rastrový formát obrázku."""
 
 
 def convert_image_bytes_to_jpeg(
@@ -324,10 +360,31 @@ class DriveStore:
             return None
         data, content_type = dl
         suffix = Path(entry["name"]).suffix.lower()
-        ct_lower = content_type.lower()
-        if suffix in (".heic", ".heif") or "heic" in ct_lower or "heif" in ct_lower:
-            return convert_image_bytes_to_jpeg(data, max_edge=None, quality=92), "image/jpeg"
-        return data, content_type
+        ct_lower = content_type.split(";", 1)[0].strip().lower()
+        if ct_lower == "image/jpg":
+            ct_lower = "image/jpeg"
+        if suffix in (".heic", ".heif") or ct_lower in _HEIF_MIME_TYPES:
+            if ct_lower not in _HEIF_MIME_TYPES and ct_lower not in ALLOWED_ORIGINAL_IMAGE_MIME_TYPES and ct_lower != "application/octet-stream":
+                raise DriveUnsupportedMediaTypeError(
+                    f"Nepovolený typ obsahu '{content_type or 'neznámý'}' u souboru '{entry['name']}'. "
+                    "Originály musí být rastrový obrázek (JPEG, PNG, GIF, WebP nebo HEIC/HEIF)."
+                )
+            try:
+                return convert_image_bytes_to_jpeg(data, max_edge=None, quality=92), "image/jpeg"
+            except (UnidentifiedImageError, OSError) as exc:
+                raise DriveUnsupportedMediaTypeError(
+                    f"Soubor '{entry['name']}' není platný obrázek HEIC/HEIF."
+                ) from exc
+        if ct_lower == "application/octet-stream":
+            sniffed = _sniff_raster_mime(data)
+            if sniffed is not None:
+                return data, sniffed
+        if ct_lower not in ALLOWED_ORIGINAL_IMAGE_MIME_TYPES:
+            raise DriveUnsupportedMediaTypeError(
+                f"Nepovolený typ obsahu '{content_type or 'neznámý'}' u souboru '{entry['name']}'. "
+                "Originály musí být rastrový obrázek (JPEG, PNG, GIF, WebP nebo HEIC/HEIF)."
+            )
+        return data, ct_lower
 
     def fetch_preview_image(
         self,
