@@ -193,3 +193,119 @@ def test_backfill_relations_jen_gemini_mode(monkeypatch, tmp_path):
     rec = json.loads((output / "listina_es.json").read_text(encoding="utf-8"))
     assert rec["entity_model"] == "gemini-3.8-flash"
     assert rec["entities"]["relations"][0]["predicate"] == "píše dopis"
+
+
+def test_vztahy_recovers_corpus_and_viewer_after_interrupted_run_without_api(monkeypatch, tmp_path):
+    import pytest
+    from conftest import make_image
+
+    inbox = tmp_path / "inbox"
+    output = tmp_path / "hotovo"
+    inbox.mkdir()
+    output.mkdir()
+    make_image(inbox / "listina1.jpg")
+    _write_legacy_record(output, "listina1.jpg", with_relations=False)
+
+    monkeypatch.setattr(vztahy, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(modely, "create_clients", lambda **kw: (None, "fake_claude_client"))
+
+    entity_calls = []
+
+    def fake_extract_entities(client, analysis, model=""):
+        entity_calls.append(1)
+        return (
+            sample_entities(
+                relations=[
+                    {
+                        "subject": "Ditrichštejna, František z",
+                        "subject_type": "person",
+                        "predicate": "potvrzuje platbu",
+                        "object": "Lambeye, Baron de",
+                        "object_type": "person",
+                        "quote": "Cardinal Dietrichstein al Baron de Lambeye",
+                        "uncertain": False,
+                    }
+                ]
+            ),
+            naklady.Usage(model or "claude-haiku-5-5", 500, 120),
+        )
+
+    monkeypatch.setattr(modely, "extract_entities", fake_extract_entities)
+
+    orig_build_corpus = korpus.build_corpus
+    crash_once = {"fail": True}
+
+    def flaky_build_corpus(*args, **kwargs):
+        if crash_once["fail"]:
+            crash_once["fail"] = False
+            raise RuntimeError("přerušení před sestavením korpusu a prohlížeče")
+        return orig_build_corpus(*args, **kwargs)
+
+    monkeypatch.setattr(korpus, "build_corpus", flaky_build_corpus)
+
+    # 1. běh uloží vztahy do listina1.json, ale spadne před dokončením korpus.db a prohlizec.html
+    with pytest.raises(RuntimeError, match="přerušení"):
+        vztahy.main(["--vystup", str(output), "--inbox", str(inbox)])
+
+    assert len(entity_calls) == 1
+    saved = json.loads((output / "listina1.json").read_text(encoding="utf-8"))
+    assert saved["entities"]["relations"][0]["predicate"] == "potvrzuje platbu"
+    assert not (output / "korpus.db").exists()
+    assert not (output / "prohlizec.html").exists()
+
+    # Při obnově se nesmí vytvořit API klient ani volat placená extrakce
+    monkeypatch.setattr(
+        modely,
+        "create_clients",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("API klient se při obnově nesmí vytvářet")),
+    )
+    assert vztahy.main(["--vystup", str(output), "--inbox", str(inbox)]) == 0
+    assert len(entity_calls) == 1
+    assert (output / "korpus.db").exists()
+    assert (output / "prohlizec.html").exists()
+    graph = korpus.get_graph(output / "korpus.db", relations=["semanticky"])
+    assert any(e["predicate"] == "potvrzuje platbu" for e in graph["edges"])
+
+
+def test_vztahy_md_write_error_keeps_marker_and_reports_failure(monkeypatch, tmp_path):
+    import os
+
+    import rejstrik
+
+    output = tmp_path / "hotovo"
+    output.mkdir()
+    rec_path = _write_legacy_record(output, "listina1.jpg", with_relations=True)
+    md_path = output / "listina1.md"
+    md_path.write_text("STARÝ", encoding="utf-8")
+    # Markdown je starší než JSON -> vztahy.py se ho pokusí obnovit.
+    old = rec_path.stat().st_mtime_ns - 10_000_000_000
+    os.utime(md_path, ns=(old, old))
+
+    monkeypatch.setattr(vztahy, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(
+        modely,
+        "create_clients",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("API klient se nesmí vytvářet")),
+    )
+
+    orig_write = rejstrik.atomic_write_text
+
+    def failing_write(path, *args, **kwargs):
+        if str(path).endswith(".md"):
+            raise OSError("disk plný")
+        return orig_write(path, *args, **kwargs)
+
+    monkeypatch.setattr(rejstrik, "atomic_write_text", failing_write)
+
+    # Chyba zápisu se projeví v návratovém kódu (dříve UnboundLocalError) a marker zůstane.
+    assert vztahy.main(["--vystup", str(output)]) == 1
+    marker = json.loads((output / vztahy.PENDING_MARKER).read_text(encoding="utf-8"))
+    assert marker["pending_md"] == ["listina1"]
+
+    # Po odstranění příčiny další běh Markdown opraví a marker uklidí.
+    monkeypatch.setattr(rejstrik, "atomic_write_text", orig_write)
+    assert vztahy.main(["--vystup", str(output)]) == 0
+    assert "STARÝ" not in md_path.read_text(encoding="utf-8")
+    assert not (output / vztahy.PENDING_MARKER).exists()

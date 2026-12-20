@@ -150,6 +150,50 @@ def test_one_failure_does_not_stop_the_batch(fake_api, folders):
     assert (output / "b_dobra.md").exists()
 
 
+def test_resume_recovers_missing_derived_outputs_without_api_or_duplicate_costs(monkeypatch, fake_api, folders):
+    import csv
+
+    inbox, output = folders
+    make_image(inbox / "listina.jpg")
+
+    orig_render = export_md.render
+    fail_once = {"boom": True}
+
+    def flaky_render(record):
+        if fail_once["boom"]:
+            fail_once["boom"] = False
+            raise OSError("simulovaný pád po uložení JSON")
+        return orig_render(record)
+
+    monkeypatch.setattr(export_md, "render", flaky_render)
+
+    # 1. běh selže při zápisu .md, ale JSON záznam z placeného API už je bezpečně uložený
+    assert run(folders) == 1
+    assert photo_calls(fake_api) == ["listina.jpg"]
+    assert (output / "listina.json").exists()
+    assert not (output / "listina.md").exists()
+    assert not (output / "naklady.csv").exists()
+
+    # 2. běh doplní .md, naklady.csv, index.csv i prohlizec.html z JSONu bez volání API
+    assert run(folders) == 0
+    assert photo_calls(fake_api) == ["listina.jpg"], "při obnově odvozených výstupů se nesmí volat API"
+    assert (output / "listina.md").exists()
+    assert (output / "index.csv").exists()
+    assert (output / "prohlizec.html").exists()
+    with (output / "naklady.csv").open(encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))
+    assert len(rows) == 1 + 3  # hlavička + 3 modely
+
+    # Smazání samotného .md a opětovné spuštění doplní .md bez zdvojení řádků v naklady.csv
+    (output / "listina.md").unlink()
+    assert run(folders) == 0
+    assert photo_calls(fake_api) == ["listina.jpg"]
+    assert (output / "listina.md").exists()
+    with (output / "naklady.csv").open(encoding="utf-8") as fh:
+        rows_after = list(csv.reader(fh))
+    assert rows_after == rows
+
+
 def test_auto_language_is_recorded(fake_api, folders):
     inbox, output = folders
     make_image(inbox / "listina.jpg")

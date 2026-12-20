@@ -94,7 +94,7 @@ def test_hybrid_search_vectors_fts_and_graph(tmp_path):
 
     # S embeddingy: kosinová podobnost přes numpy + FTS5 + graf.
     rag.sync_embeddings(db_path, model="test-emb", embed_fn=_fake_embed_fn)
-    res_vec = rag.hybrid_search(db_path, "400 thaler wien", top_k=6, embed_fn=_fake_embed_fn)
+    res_vec = rag.hybrid_search(db_path, "400 thaler wien", top_k=6, embed_fn=_fake_embed_fn, model="test-emb")
     assert res_vec["used_embeddings"] is True
     assert res_vec["results"][0]["image"] == "listina2.jpg"
     assert res_vec["results"][0]["vector_score"] > 0.7
@@ -102,6 +102,34 @@ def test_hybrid_search_vectors_fts_and_graph(tmp_path):
     assert not listina1_scores or res_vec["results"][0]["vector_score"] > max(listina1_scores)
     # Přes společný uzel (František z Ditrichštejna) má listina1.jpg nebo listina2.jpg vazbu z grafu.
     assert any(item["graph_score"] > 0 and item["graph_links"] for item in res_vec["results"])
+
+
+def test_hybrid_search_filters_stored_embeddings_by_embedding_model(tmp_path):
+    output = tmp_path / "hotovo"
+    output.mkdir()
+    _seed_sample_corpus(output)
+    korpus.build_corpus(output)
+    db_path = output / "korpus.db"
+
+    rag.sync_embeddings(db_path, model="model-v1", embed_fn=_fake_embed_fn)
+
+    # Stejná dimenze (4D), ale jiný embedding_model -> nesmí míchat nekompatibilní vektorové prostory.
+    mismatch = rag.hybrid_search(db_path, "400 thaler wien", top_k=6, embed_fn=_fake_embed_fn, model="model-v2")
+    assert mismatch["used_embeddings"] is False
+    assert all(item["vector_score"] == 0.0 for item in mismatch["results"])
+
+    # Smíšený stav v DB: pouze bloky odpovídající modelu dotazu dostanou vektorové skóre.
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("UPDATE chunks SET embedding_model = 'model-v2' WHERE image = 'listina2.jpg'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    partial = rag.hybrid_search(db_path, "400 thaler wien", top_k=6, embed_fn=_fake_embed_fn, model="model-v2")
+    assert partial["used_embeddings"] is True
+    assert any(item["image"] == "listina2.jpg" and item["vector_score"] > 0.0 for item in partial["results"])
+    assert all(item["vector_score"] == 0.0 for item in partial["results"] if item["image"] == "listina1.jpg")
 
 
 def test_ask_archive_strict_prompt_and_citations(tmp_path):

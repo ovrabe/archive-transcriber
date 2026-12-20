@@ -165,3 +165,25 @@ def test_prohlizec_uses_web_nahledy_including_converted_heic(tmp_path):
     assert by_image["IMG_001.JPG"]["photo_url"] == "../web_nahledy/IMG_001.JPG"
     assert by_image["iphone foto.heic"]["photo_url"] == "../web_nahledy/iphone%20foto.heic.jpg"
     assert not (output / "_nahledy").exists()
+
+
+def test_rejects_same_input_and_output_directory_including_symlink(tmp_path, capsys):
+    import pytest
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    orig = make_image(inbox / "original.jpg", size=(3000, 2000))
+    orig_bytes = orig.read_bytes()
+
+    with pytest.raises(ValueError, match="nesmí být totožná"):
+        nahledy.build_previews(inbox, inbox, force=True)
+
+    symlink_out = tmp_path / "odkaz_na_inbox"
+    symlink_out.symlink_to(inbox)
+    with pytest.raises(ValueError, match="nesmí být totožná"):
+        nahledy.build_previews(inbox, symlink_out, force=True)
+
+    rc = nahledy.main(["--inbox", str(inbox), "--vystup", str(symlink_out), "--znovu"])
+    assert rc == 1
+    assert "nesmí být totožná" in capsys.readouterr().out
+    assert orig.read_bytes() == orig_bytes, "originál v inbox/ musí zůstat nedotčený"

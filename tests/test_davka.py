@@ -374,3 +374,106 @@ def test_entities_failure_preserves_state_and_retries_only_failed(monkeypatch, f
     assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
     assert (output / "b.json").exists()
     assert not (output / "_davka.json").exists()
+
+
+def test_partial_anthropic_chunk_failure_saves_accepted_ids_without_resending(monkeypatch, folders, capsys):
+    inbox, output = folders
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        make_image(inbox / name)
+    output.mkdir()
+    for name in ("a", "b", "c"):
+        (output / f"{name}.md").write_text(
+            "- **Modely:** gemini-4-hydrogen (přepis)\n\n## Surový přepis (Gemini)\n\nText\n",
+            encoding="utf-8",
+        )
+
+    # Každý požadavek půjde do samostatného bloku (3 bloky pro review, 3 bloky pro entities).
+    monkeypatch.setattr(davka, "_chunk_anthropic_requests", lambda reqs, max_bytes=0: [[r] for r in reqs])
+
+    class FlakyChunkAnthropicClient:
+        def __init__(self):
+            self.created_batches = []
+            self.statuses = {}
+            self.fail_on_attempt = {2, 6}  # 2. volání (2. blok review) a 6. volání (2. blok entities) selžou
+            self._attempts = 0
+            self.beta = SimpleNamespace(messages=SimpleNamespace(batches=SimpleNamespace(
+                create=self._create, retrieve=self._retrieve, results=self._results,
+            )))
+
+        def _create(self, *, requests):
+            self._attempts += 1
+            if self._attempts in self.fail_on_attempt:
+                raise RuntimeError("dočasný výpadek při odesílání bloku")
+            bid = f"msgbatch_{len(self.created_batches) + 1}"
+            self.created_batches.append((bid, list(requests)))
+            self.statuses[bid] = "ended"
+            return SimpleNamespace(id=bid, processing_status="in_progress")
+
+        def _retrieve(self, bid):
+            return SimpleNamespace(id=bid, processing_status=self.statuses[bid])
+
+        def _results(self, bid):
+            _, reqs = next(item for item in self.created_batches if item[0] == bid)
+            entries = []
+            for req in reqs:
+                model = req["params"]["model"]
+                payload = (
+                    sample_analysis().model_dump_json()
+                    if "opus" in model or "sonnet" in model
+                    else sample_entities().model_dump_json()
+                )
+                msg = SimpleNamespace(
+                    model=model,
+                    stop_reason="end_turn",
+                    content=[SimpleNamespace(type="text", text=payload)],
+                    usage=SimpleNamespace(input_tokens=1000, output_tokens=400),
+                )
+                entries.append(SimpleNamespace(
+                    custom_id=req["custom_id"],
+                    result=SimpleNamespace(type="succeeded", message=msg),
+                ))
+            return entries
+
+    fake_claude = FlakyChunkAnthropicClient()
+    monkeypatch.setattr(davka, "load_dotenv", lambda *a, **kw: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(davka.modely, "create_clients", lambda **kw: (None, fake_claude))
+
+    # 1) Odeslání review selže na 2. bloku, ale 1. přijatý blok (msgbatch_1 pro a.jpg) je už uložen v _davka.json
+    with pytest.raises(RuntimeError, match="dočasný výpadek"):
+        davka.main(["odeslat", "--jazyk", "es", "--jen-claude", "--inbox", str(inbox), "--vystup", str(output)])
+
+    saved_review = json.loads((output / "_davka.json").read_text(encoding="utf-8"))
+    assert saved_review["phase"] == "review"
+    assert saved_review["job_ids"] == ["msgbatch_1"]
+    assert saved_review["custom_id_map"] == {"p-0": "a.jpg"}
+    assert saved_review["pending_submission"] is True
+
+    assert davka.main(["stav", "--vystup", str(output)]) == 0
+    assert "neúplné odeslání" in capsys.readouterr().out
+
+    # Pokračování odešle jen zbylé bloky (b.jpg, c.jpg) bez duplikace msgbatch_1
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert [bid for bid, _ in fake_claude.created_batches] == ["msgbatch_1", "msgbatch_2", "msgbatch_3"]
+    assert [reqs[0]["custom_id"] for _, reqs in fake_claude.created_batches] == ["p-0", "p-1", "p-2"]
+    saved_review_done = json.loads((output / "_davka.json").read_text(encoding="utf-8"))
+    assert "pending_submission" not in saved_review_done
+    assert saved_review_done["job_ids"] == ["msgbatch_1", "msgbatch_2", "msgbatch_3"]
+
+    # 2) Přechod review -> entities selže na 2. bloku entities; 1. blok (msgbatch_4) je uložen
+    with pytest.raises(RuntimeError, match="dočasný výpadek"):
+        davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)])
+
+    saved_ent = json.loads((output / "_davka.json").read_text(encoding="utf-8"))
+    assert saved_ent["phase"] == "entities"
+    assert saved_ent["job_ids"] == ["msgbatch_4"]
+    assert saved_ent["custom_id_map"] == {"p-0": "a.jpg"}
+    assert saved_ent["pending_submission"] is True
+
+    # Pokračování odešle jen zbylé 2 bloky entit a další pokracovat dokončí všechny 3 záznamy
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    assert len(fake_claude.created_batches) == 6
+    assert davka.main(["pokracovat", "--inbox", str(inbox), "--vystup", str(output)]) == 0
+    for stem in ("a", "b", "c"):
+        assert (output / f"{stem}.json").exists()
+    assert not (output / "_davka.json").exists()

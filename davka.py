@@ -185,18 +185,90 @@ def _chunk_anthropic_requests(requests: list[dict], max_bytes: int = ANTHROPIC_M
     return chunks
 
 
-def _submit_anthropic_review(claude_client, inbox_dir: Path, state: dict) -> list[str]:
+def _submit_anthropic_chunks(
+    claude_client,
+    *,
+    phase: str,
+    model: str,
+    build_request_fn,
+    state: dict,
+    output_dir: Path | None = None,
+) -> list[str]:
+    """Odešle požadavky po blocích přes Anthropic Batch API a průběžně ukládá přijatá ID do stavu."""
+    resuming = (
+        state.get("phase") == phase
+        and state.get("provider") == "anthropic"
+        and bool(state.get("pending_submission"))
+    )
+    if resuming:
+        job_ids = list(state.get("job_ids") or [])
+        custom_id_map = dict(state.get("custom_id_map") or {})
+        submitted_images = set(custom_id_map.values())
+    else:
+        job_ids = []
+        custom_id_map = {}
+        submitted_images = set()
+
+    pending_requests: list[tuple[str, str, dict]] = []
+    used_cids = set(custom_id_map.keys())
+    for idx, image_name in enumerate(state["active_images"]):
+        if image_name in submitted_images:
+            continue
+        cid = f"p-{idx}"
+        while cid in used_cids:
+            idx += 1
+            cid = f"p-{idx}"
+        used_cids.add(cid)
+        pending_requests.append((cid, image_name, build_request_fn(cid, image_name)))
+
+    req_to_meta = {id(req): (cid, img) for cid, img, req in pending_requests}
+    chunks = _chunk_anthropic_requests([req for _, _, req in pending_requests])
+
+    for chunk in chunks:
+        batch = claude_client.beta.messages.batches.create(requests=chunk)
+        job_ids.append(batch.id)
+        for req in chunk:
+            cid, img = req_to_meta[id(req)]
+            custom_id_map[cid] = img
+        state.update({
+            "phase": phase,
+            "provider": "anthropic",
+            "phase_model": model,
+            "job_ids": list(job_ids),
+            "custom_id_map": dict(custom_id_map),
+            "pending_submission": True,
+        })
+        if output_dir is not None:
+            _save_state(output_dir, state)
+
+    state.update({
+        "phase": phase,
+        "provider": "anthropic",
+        "phase_model": model,
+        "job_ids": list(job_ids),
+        "custom_id_map": dict(custom_id_map),
+    })
+    state.pop("pending_submission", None)
+    if output_dir is not None:
+        _save_state(output_dir, state)
+    return job_ids
+
+
+def _submit_anthropic_review(
+    claude_client,
+    inbox_dir: Path,
+    state: dict,
+    output_dir: Path | None = None,
+) -> list[str]:
     model = _claude_review_model(state)
     language = prepis.LANGUAGES[state["jazyk"]]
     prompt_name, schema_cls = modely.review_spec(bool(state.get("jen_prepis")))
     system = modely.load_prompt(prompt_name)
     schema = anthropic.transform_schema(schema_cls)
-    custom_id_map, requests = {}, []
-    for idx, image_name in enumerate(state["active_images"]):
-        cid = f"p-{idx}"
-        custom_id_map[cid] = image_name
+
+    def _build_req(cid: str, image_name: str) -> dict:
         transcription = state["transcriptions"][image_name]["text"]
-        requests.append({
+        return {
             "custom_id": cid,
             "params": {
                 "model": model,
@@ -213,24 +285,30 @@ def _submit_anthropic_review(claude_client, inbox_dir: Path, state: dict) -> lis
                     ],
                 }],
             },
-        })
-    job_ids = [claude_client.beta.messages.batches.create(requests=chunk).id
-               for chunk in _chunk_anthropic_requests(requests)]
-    state.update({"phase": "review", "provider": "anthropic", "phase_model": model,
-                  "job_ids": job_ids, "custom_id_map": custom_id_map})
-    return job_ids
+        }
+
+    return _submit_anthropic_chunks(
+        claude_client,
+        phase="review",
+        model=model,
+        build_request_fn=_build_req,
+        state=state,
+        output_dir=output_dir,
+    )
 
 
-def _submit_anthropic_entities(claude_client, state: dict) -> list[str]:
+def _submit_anthropic_entities(
+    claude_client,
+    state: dict,
+    output_dir: Path | None = None,
+) -> list[str]:
     model = modely.entity_model()
     system = modely.load_prompt("udaje.md")
     schema = anthropic.transform_schema(struktura.TextEntities)
-    custom_id_map, requests = {}, []
-    for idx, image_name in enumerate(state["active_images"]):
-        cid = f"p-{idx}"
-        custom_id_map[cid] = image_name
+
+    def _build_req(cid: str, image_name: str) -> dict:
         analysis = state["analyses"][image_name]["analysis"]
-        requests.append({
+        return {
             "custom_id": cid,
             "params": {
                 "model": model,
@@ -242,12 +320,16 @@ def _submit_anthropic_entities(claude_client, state: dict) -> list[str]:
                     f"<preklad>\n{analysis['translation_cs']}\n</preklad>"
                 )}],
             },
-        })
-    job_ids = [claude_client.beta.messages.batches.create(requests=chunk).id
-               for chunk in _chunk_anthropic_requests(requests)]
-    state.update({"phase": "entities", "provider": "anthropic", "phase_model": model,
-                  "job_ids": job_ids, "custom_id_map": custom_id_map})
-    return job_ids
+        }
+
+    return _submit_anthropic_chunks(
+        claude_client,
+        phase="entities",
+        model=model,
+        build_request_fn=_build_req,
+        state=state,
+        output_dir=output_dir,
+    )
 
 
 def _download_gemini_results(client, job) -> dict[str, tuple]:
@@ -438,7 +520,7 @@ def cmd_odeslat(args) -> int:
             return 0
         print(f"… Odesílám Claude dávku ({len(state['active_images'])} stran, "
               f"{'kontrola transliterace' if state['jen_prepis'] else 'kontrola a překlad'})")
-        job_ids = _submit_anthropic_review(claude_client, args.inbox, state)
+        job_ids = _submit_anthropic_review(claude_client, args.inbox, state, args.vystup)
     else:
         state["active_images"] = [p.name for p in pending]
         total_phases = 2 if state["jen_prepis"] else 3
@@ -465,6 +547,13 @@ def cmd_stav(args) -> int:
     state = _load_state(args.vystup)
     if not state:
         print(f"V {args.vystup.name}/ není žádná aktivní dávka.")
+        return 0
+    if state.get("pending_submission"):
+        sent = len(state.get("custom_id_map", {}))
+        print(
+            f"Fáze: {state['phase']} ({state['provider']}: {state['phase_model']}) · "
+            f"Odesláno stran: {sent}/{len(state['active_images'])} · Stav: neúplné odeslání (čeká na `pokracovat`)"
+        )
         return 0
     if state.get("phase") == "entities_retry":
         print(
@@ -493,11 +582,24 @@ def cmd_pokracovat(args) -> int:
         need_gemini=not state.get("jen_claude"),
         need_claude=not state.get("jen_gemini"),
     )
+    if state.get("pending_submission"):
+        if state["phase"] == "review":
+            job_ids = _submit_anthropic_review(claude_client, args.inbox, state, args.vystup)
+        elif state["phase"] == "entities":
+            job_ids = _submit_anthropic_entities(claude_client, state, args.vystup)
+        else:
+            print(f"Neznámá neúplně odeslaná fáze dávky: {state.get('phase')}")
+            return 1
+        print(
+            f"✓ Doplněno odeslání fáze '{state['phase']}' ({len(state['active_images'])} stran): "
+            f"{', '.join(job_ids)}"
+        )
+        return 0
     if state.get("phase") == "entities_retry":
         if state["jen_gemini"]:
             job_ids = [_submit_gemini_entities(gemini_client, state)]
         else:
-            job_ids = _submit_anthropic_entities(claude_client, state)
+            job_ids = _submit_anthropic_entities(claude_client, state, args.vystup)
         _save_state(args.vystup, state)
         print(
             f"✓ Znovu odeslána fáze 3/3 (entity) pro {len(state['active_images'])} stran: "
@@ -541,7 +643,7 @@ def cmd_pokracovat(args) -> int:
         if state["jen_gemini"]:
             job_ids = [_submit_gemini_review(gemini_client, state)]
         else:
-            job_ids = _submit_anthropic_review(claude_client, args.inbox, state)
+            job_ids = _submit_anthropic_review(claude_client, args.inbox, state, args.vystup)
         _save_state(args.vystup, state)
         total_phases = 2 if state.get("jen_prepis") else 3
         print(f"✓ Přepisy staženy ({len(next_images)} stran), odeslána fáze 2/{total_phases} (kontrola): {', '.join(job_ids)}")
@@ -578,7 +680,7 @@ def cmd_pokracovat(args) -> int:
         if state["jen_gemini"]:
             job_ids = [_submit_gemini_entities(gemini_client, state)]
         else:
-            job_ids = _submit_anthropic_entities(claude_client, state)
+            job_ids = _submit_anthropic_entities(claude_client, state, args.vystup)
         _save_state(args.vystup, state)
         print(f"✓ Kontrola stažena ({len(next_images)} stran), odeslána fáze 3/3 (entity): {', '.join(job_ids)}")
         return 0

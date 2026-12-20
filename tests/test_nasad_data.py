@@ -330,3 +330,123 @@ def test_docker_files_protect_private_data_and_keep_prompts():
         assert required in lines
     assert "*.md" not in lines, ".dockerignore nesmí vyloučit prompts/*.md"
     assert "prompts/" not in lines
+
+
+def test_rsync_excludes_metadata_and_conditional_generation_protects_concurrent_web_edits(tmp_path):
+    import re
+
+    # 1) Závěrečný rsync hotovo/ v generačním režimu nesmí zahrnout aliasy.json ani svazky.json,
+    #    zatímco fallback bez generačních metod je v rsyncu ponechá.
+    pattern = re.compile(nasad_data.GCS_RSYNC_HOTOVO_GENERATION_EXCLUDE)
+    assert pattern.search("aliasy.json")
+    assert pattern.search("hotovo/aliasy.json")
+    assert pattern.search("svazky.json")
+    assert pattern.search("hotovo/svazky.json")
+    assert not pattern.search("listina1.json")
+    assert not pattern.search("korpus.db")
+
+    fallback_pattern = re.compile(nasad_data.GCS_RSYNC_HOTOVO_EXCLUDE)
+    assert not fallback_pattern.search("aliasy.json")
+    assert not fallback_pattern.search("svazky.json")
+
+    # 2) GcloudStorageBackend posílá --if-generation-match a při HTTP 412 vyhodí GcsPreconditionError.
+    recorded_cmds = []
+
+    def runner_conflict(cmd, **kwargs):
+        recorded_cmds.append(cmd)
+        if "buckets" in cmd and "describe" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="b\n", stderr="")
+        if "objects" in cmd and "describe" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="1700000001\n", stderr="")
+        if "cp" in cmd and any(arg.startswith("--if-generation-match=") for arg in cmd):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTPError 412: At least one of the pre-conditions you specified did not hold.")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    cli_backend = nasad_data.GcloudStorageBackend(runner=runner_conflict, which=lambda _: "/usr/bin/gcloud")
+    tmp_dest = tmp_path / "dl_aliasy.json"
+    found, gen = cli_backend.download_hotovo_json_with_generation("gs://b", "aliasy.json", tmp_dest)
+    assert found is True and gen == "1700000001"
+    assert any("gs://b/hotovo/aliasy.json#1700000001" in cmd for cmd in recorded_cmds)
+
+    tmp_dest.write_text("{}", encoding="utf-8")
+    with pytest.raises(nasad_data.GcsPreconditionError):
+        cli_backend.upload_hotovo_if_generation_match("gs://b", "aliasy.json", tmp_dest, "1700000001")
+
+    # 3) End-to-end simulace souběžné úpravy z webu během nasazení: úprava z webu se nesmí přepsat.
+    inbox = tmp_path / "inbox"
+    previews = tmp_path / "web_nahledy"
+    output = tmp_path / "hotovo"
+    inbox.mkdir()
+    output.mkdir()
+    make_image(inbox / "p1.jpg")
+    make_image(inbox / "p2.jpg")
+    _write_record(output, "p1.jpg", person_written="Jacques de Zeelandre", person_norm="Zeelandre, Jacques")
+    _write_record(output, "p2.jpg", person_written="Don Alonso", person_norm="Don Alonso")
+    (output / "aliasy.json").write_text(
+        json.dumps({"person": {"Zeelandre, Jacques": "Zeelandre, Jacques de"}, "place": {}, "organization": {}}),
+        encoding="utf-8",
+    )
+
+    class VersionedFakeGcs:
+        def __init__(self):
+            self.objects: dict[str, tuple[str, dict]] = {
+                "aliasy.json": ("10", {"person": {}, "place": {}, "organization": {}}),
+            }
+            self.web_edit_injected = False
+            self.rsync_calls = []
+
+        def download_hotovo_json_with_generation(self, base_uri: str, filename: str, dest: Path) -> tuple[bool, str]:
+            if filename not in self.objects:
+                return False, "0"
+            gen_str, payload = self.objects[filename]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            return True, gen_str
+
+        def upload_hotovo_if_generation_match(self, base_uri: str, filename: str, local_path: Path, expected_generation: str) -> None:
+            cur_gen = self.objects[filename][0] if filename in self.objects else "0"
+            if cur_gen != expected_generation:
+                raise nasad_data.GcsPreconditionError(f"Konflikt generace u {filename}: {cur_gen} != {expected_generation}")
+            new_gen = str(int(cur_gen) + 1)
+            self.objects[filename] = (new_gen, json.loads(local_path.read_text(encoding="utf-8")))
+
+        def rsync_dir(self, local_dir: Path, remote_uri: str, *, exclude_regex: str = "", delete_unmatched: bool = False) -> None:
+            self.rsync_calls.append((remote_uri, exclude_regex))
+            # Během nahrávání web_nahledy uživatel na webu uloží nový alias a nový svazek!
+            if remote_uri.endswith("/web_nahledy") and not self.web_edit_injected:
+                self.web_edit_injected = True
+                self.objects["aliasy.json"] = (
+                    "11",
+                    {"person": {"Don Alonso": "Alonso de Mendoza (z webu)"}, "place": {}, "organization": {}},
+                )
+                self.objects["svazky.json"] = (
+                    "1",
+                    {"version": 1, "groups": [{"id": "web-sv", "title": "Webový svazek", "pages": ["p1.jpg", "p2.jpg"], "note": ""}], "unlinked": []},
+                )
+
+    versioned_gcs = VersionedFakeGcs()
+    rep = nasad_data.deploy_data(
+        bucket="gs://archiv-bucket",
+        inbox_dir=inbox,
+        previews_dir=previews,
+        output_dir=output,
+        backend=versioned_gcs,
+        skip_embeddings=True,
+    )
+    assert rep["uploaded"] is True
+    # Vzdálené aliasy.json i svazky.json musí obsahovat souběžné úpravy z webu i lokální alias!
+    assert versioned_gcs.objects["aliasy.json"][1]["person"] == {
+        "Don Alonso": "Alonso de Mendoza (z webu)",
+        "Zeelandre, Jacques": "Zeelandre, Jacques de",
+    }
+    assert versioned_gcs.objects["svazky.json"][1]["groups"][0]["title"] == "Webový svazek"
+    # A přestavěná korpus.db musí mít jak nový alias z webu, tak nový svazek z webu.
+    conn = sqlite3.connect(output / korpus.DB_FILENAME)
+    try:
+        persons = {r[0] for r in conn.execute("SELECT normalized FROM entities WHERE entity_type='person'").fetchall()}
+        assert "Alonso de Mendoza (z webu)" in persons
+        assert "Zeelandre, Jacques de" in persons
+        b_titles = {r[0] for r in conn.execute("SELECT title FROM bundles").fetchall()}
+        assert "Webový svazek" in b_titles
+    finally:
+        conn.close()

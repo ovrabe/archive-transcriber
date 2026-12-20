@@ -96,7 +96,7 @@ def load_aliases(output_dir: Path) -> dict[str, dict[str, str]]:
 
 
 def save_aliases(output_dir: Path, aliases: dict) -> Path:
-    """Uloží hotovo/aliasy.json v kanonickém členěném tvaru."""
+    """Uloží hotovo/aliasy.json v kanonickém členěném tvaru (se zachováním plochých aliasů z _flat)."""
     payload = {}
     for entity_type in ENTITY_TYPES:
         entries = aliases.get(entity_type) or {}
@@ -106,6 +106,22 @@ def save_aliases(output_dir: Path, aliases: dict) -> Path:
             if s and d:
                 cleaned[s] = d
         payload[entity_type] = dict(sorted(cleaned.items(), key=lambda kv: (fold_text(kv[0]), kv[0])))
+
+    flat_cleaned = {}
+    flat_entries = aliases.get("_flat")
+    if isinstance(flat_entries, dict):
+        for src, dst in flat_entries.items():
+            s, d = clean_text(src), clean_text(dst)
+            if s and d and s not in ENTITY_TYPES and s != "_flat":
+                flat_cleaned[s] = d
+    for key, val in aliases.items():
+        if key not in ENTITY_TYPES and key != "_flat" and isinstance(val, str):
+            s, d = clean_text(key), clean_text(val)
+            if s and d and s not in ENTITY_TYPES and s != "_flat":
+                flat_cleaned[s] = d
+    for s, d in sorted(flat_cleaned.items(), key=lambda kv: (fold_text(kv[0]), kv[0])):
+        payload[s] = d
+
     path = output_dir / ALIASES_FILENAME
     rejstrik.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path

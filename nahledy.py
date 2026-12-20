@@ -80,6 +80,12 @@ def build_previews(
 
     inbox_dir = Path(inbox_dir)
     output_dir = Path(output_dir)
+    if inbox_dir.resolve() == output_dir.resolve() or (
+        inbox_dir.exists() and output_dir.exists() and os.path.samefile(inbox_dir, output_dir)
+    ):
+        raise ValueError(
+            f"Vstupní ({inbox_dir}) a výstupní ({output_dir}) složka nesmí být totožná – přepsaly by se originály."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     created = 0

@@ -29,6 +29,32 @@ INBOX_DIR = PROJECT_DIR / "inbox"
 OUTPUT_DIR = PROJECT_DIR / "hotovo"
 
 
+PENDING_MARKER = ".vztahy.pending"
+
+
+def _load_pending_marker(output_dir: Path) -> dict:
+    marker_path = output_dir / PENDING_MARKER
+    if not marker_path.exists():
+        return {}
+    try:
+        loaded = json.loads(marker_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {"dirty": True}
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return {"dirty": True}
+
+
+def _save_pending_marker(output_dir: Path, *, updated_full_entities: bool, pending_md: set[str]) -> None:
+    rejstrik.atomic_write_text(
+        output_dir / PENDING_MARKER,
+        json.dumps({
+            "dirty": True,
+            "updated_full_entities": updated_full_entities,
+            "pending_md": sorted(pending_md),
+        }),
+        encoding="utf-8",
+    )
+
+
 def _iter_record_paths(output_dir: Path, only_file: str = "") -> list[Path]:
     """Vrátí cesty k JSON záznamům stran ve složce output_dir (volitelně jen jeden soubor)."""
     if only_file:
@@ -68,7 +94,14 @@ def backfill_relations(
             return 0, []
         return 1, []
 
+    pending_state = _load_pending_marker(output_dir)
+    pending_md_stems: set[str] = {
+        str(s) for s in (pending_state.get("pending_md") or []) if isinstance(s, str) and s
+    }
     target_records = []
+    skipped_with_relations: list[tuple[Path, dict]] = []
+    repaired_md = False
+    failures = 0
     for path in record_paths:
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -83,88 +116,173 @@ def backfill_relations(
         was_translit_only = record.get("entity_model") == "—"
         has_relations = not was_translit_only and "relations" in entities and isinstance(entities["relations"], list)
         if has_relations and not overwrite:
+            md_path = output_dir / f"{path.stem}.md"
+            if path.stem in pending_md_stems or not md_path.exists() or md_path.stat().st_mtime_ns < path.stat().st_mtime_ns:
+                try:
+                    rejstrik.atomic_write_text(md_path, export_md.render(record), encoding="utf-8")
+                    repaired_md = True
+                    pending_md_stems.discard(path.stem)
+                except OSError as error:
+                    failures += 1
+                    pending_md_stems.add(path.stem)
+                    print(f"✗ {md_path.name} (obnova Markdownu): {type(error).__name__}: {error}")
+            else:
+                pending_md_stems.discard(path.stem)
+            skipped_with_relations.append((path, record))
             print(f"– {record.get('image', path.name)}: vztahy už jsou doplněné, přeskakuji (--znovu pro přepsání)")
             continue
         target_records.append((path, record, was_translit_only))
 
-    if not target_records:
-        return 0, []
-
-    chosen_model = model or (modely.gemini_entity_model() if only_gemini else modely.entity_model())
-    use_gemini = only_gemini or chosen_model.startswith("gemini-")
-
-    if use_gemini and gemini_client is None:
-        gemini_client, _ = modely.create_clients(need_gemini=True, need_claude=False)
-    elif not use_gemini and claude_client is None:
-        _, claude_client = modely.create_clients(need_gemini=False, need_claude=True)
-
-    failures = 0
     pages: list[list[naklady.Usage]] = []
-    updated_full_entities = False
+    updated_full_entities = bool(pending_state.get("updated_full_entities"))
+    updated_paths: list[Path] = []
 
-    for index, (record_path, record, was_translit_only) in enumerate(target_records):
-        image_name = str(record.get("image") or record_path.stem)
-        analysis_dict = record["analysis"]
-        analysis_input = SimpleNamespace(
-            corrected_transcription=str(analysis_dict.get("corrected_transcription") or ""),
-            translation_cs=str(analysis_dict.get("translation_cs") or ""),
-        )
-        print(f"… {image_name}: extrakce vztahů ({chosen_model})")
-        try:
-            if use_gemini:
-                extracted, usage = modely.extract_entities_with_gemini(
-                    gemini_client, analysis_input, model=chosen_model
-                )
+    if target_records:
+        chosen_model = model or (modely.gemini_entity_model() if only_gemini else modely.entity_model())
+        use_gemini = only_gemini or chosen_model.startswith("gemini-")
+
+        if use_gemini and gemini_client is None:
+            gemini_client, _ = modely.create_clients(need_gemini=True, need_claude=False)
+        elif not use_gemini and claude_client is None:
+            _, claude_client = modely.create_clients(need_gemini=False, need_claude=True)
+
+        for index, (record_path, record, was_translit_only) in enumerate(target_records):
+            image_name = str(record.get("image") or record_path.stem)
+            analysis_dict = record["analysis"]
+            analysis_input = SimpleNamespace(
+                corrected_transcription=str(analysis_dict.get("corrected_transcription") or ""),
+                translation_cs=str(analysis_dict.get("translation_cs") or ""),
+            )
+            print(f"… {image_name}: extrakce vztahů ({chosen_model})")
+            try:
+                if use_gemini:
+                    extracted, usage = modely.extract_entities_with_gemini(
+                        gemini_client, analysis_input, model=chosen_model
+                    )
+                else:
+                    extracted, usage = modely.extract_entities(
+                        claude_client, analysis_input, model=chosen_model
+                    )
+            except modely.QuotaExhausted as error:
+                failures += 1
+                print(f"✗ {error}\n  Dávka zastavena, zbývá projít {len(target_records) - index} záznamů.")
+                break
+            except Exception as error:
+                failures += 1
+                print(f"✗ {image_name}: {type(error).__name__}: {error}")
+                continue
+
+            if replace_all_entities or was_translit_only:
+                record["entities"] = extracted.model_dump()
+                updated_full_entities = True
             else:
-                extracted, usage = modely.extract_entities(
-                    claude_client, analysis_input, model=chosen_model
-                )
-        except modely.QuotaExhausted as error:
+                record["entities"]["relations"] = [r.model_dump() for r in extracted.relations]
+
+            record["entity_model"] = usage.model
+            record["prompt_version"] = modely.prompt_version()
+            usage_list = list(record.get("usage") or [])
+            usage_list.append(
+                {
+                    "model": usage.model,
+                    "input_tokens": usage.input_tokens,
+                    "output_tokens": usage.output_tokens,
+                    "cost_usd": usage.cost_usd,
+                }
+            )
+            record["usage"] = usage_list
+
+            pending_md_stems.add(record_path.stem)
+            _save_pending_marker(
+                output_dir,
+                updated_full_entities=updated_full_entities,
+                pending_md=pending_md_stems,
+            )
+            rejstrik.atomic_write_text(record_path, json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+            updated_paths.append(record_path)
+            md_path = output_dir / f"{record_path.stem}.md"
+            rejstrik.atomic_write_text(md_path, export_md.render(record), encoding="utf-8")
+            pending_md_stems.discard(record_path.stem)
+            _save_pending_marker(
+                output_dir,
+                updated_full_entities=updated_full_entities,
+                pending_md=pending_md_stems,
+            )
+            naklady.append_to_log(output_dir / "naklady.csv", image_name, [usage])
+            pages.append([usage])
+            cost = naklady.page_cost([usage])
+            rel_count = len(record["entities"]["relations"])
+            print(
+                f"✓ {image_name}: {rel_count} vztahů"
+                + (f" ({cost:.5f} USD)" if cost is not None else "")
+            )
+
+    # Opravíme případné nedokončené Markdowny z předchozího běhu i při spuštění s --soubor.
+    for stem in list(pending_md_stems):
+        other_json = output_dir / f"{stem}.json"
+        if not other_json.is_file():
+            pending_md_stems.discard(stem)
+            continue
+        try:
+            other_rec = json.loads(other_json.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            pending_md_stems.discard(stem)
+            continue
+        except OSError as error:
             failures += 1
-            print(f"✗ {error}\n  Dávka zastavena, zbývá projít {len(target_records) - index} záznamů.")
-            break
-        except Exception as error:
-            failures += 1
-            print(f"✗ {image_name}: {type(error).__name__}: {error}")
+            print(f"✗ {other_json.name} (obnova Markdownu): {type(error).__name__}: {error}")
             continue
 
-        if replace_all_entities or was_translit_only:
-            record["entities"] = extracted.model_dump()
-            updated_full_entities = True
-        else:
-            record["entities"]["relations"] = [r.model_dump() for r in extracted.relations]
+        if not (
+            isinstance(other_rec, dict)
+            and isinstance(other_rec.get("analysis"), dict)
+            and isinstance(other_rec.get("entities"), dict)
+        ):
+            pending_md_stems.discard(stem)
+            continue
 
-        record["entity_model"] = usage.model
-        record["prompt_version"] = modely.prompt_version()
-        usage_list = list(record.get("usage") or [])
-        usage_list.append(
-            {
-                "model": usage.model,
-                "input_tokens": usage.input_tokens,
-                "output_tokens": usage.output_tokens,
-                "cost_usd": usage.cost_usd,
-            }
-        )
-        record["usage"] = usage_list
+        try:
+            rejstrik.atomic_write_text(output_dir / f"{stem}.md", export_md.render(other_rec), encoding="utf-8")
+            repaired_md = True
+            pending_md_stems.discard(stem)
+        except OSError as error:
+            failures += 1
+            print(f"✗ {stem}.md (obnova Markdownu): {type(error).__name__}: {error}")
 
-        rejstrik.atomic_write_text(record_path, json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        md_path = output_dir / f"{record_path.stem}.md"
-        rejstrik.atomic_write_text(md_path, export_md.render(record), encoding="utf-8")
-        naklady.append_to_log(output_dir / "naklady.csv", image_name, [usage])
-        pages.append([usage])
-        cost = naklady.page_cost([usage])
-        rel_count = len(record["entities"]["relations"])
-        print(
-            f"✓ {image_name}: {rel_count} vztahů"
-            + (f" ({cost:.5f} USD)" if cost is not None else "")
-        )
+    relation_paths = [p for p, _ in skipped_with_relations] + updated_paths
+    latest_json_mtime = max((p.stat().st_mtime_ns for p in relation_paths if p.exists()), default=0)
+    db_path = output_dir / korpus.DB_FILENAME
+    viewer_path = output_dir / "prohlizec.html"
+    index_path = output_dir / "index.csv"
+    has_pending = bool(pending_state)
 
-    if pages:
-        if updated_full_entities:
-            rejstrik.write_index(output_dir)
+    need_index = bool(pages or has_pending) and updated_full_entities
+    if not need_index and relation_paths and index_path.exists():
+        need_index = index_path.stat().st_mtime_ns < latest_json_mtime
+
+    need_corpus = bool(pages or has_pending or repaired_md) or (
+        bool(relation_paths) and (not db_path.exists() or db_path.stat().st_mtime_ns < latest_json_mtime)
+    )
+    want_viewer = viewer_path.exists() or (explicit_inbox and inbox_dir.is_dir())
+    need_viewer = want_viewer and (
+        bool(pages or has_pending or repaired_md)
+        or (bool(relation_paths) and (not viewer_path.exists() or viewer_path.stat().st_mtime_ns < latest_json_mtime))
+    )
+
+    if need_index:
+        rejstrik.write_index(output_dir)
+    if need_corpus:
         korpus.build_corpus(output_dir)
-        if (output_dir / "prohlizec.html").exists() or (explicit_inbox and inbox_dir.is_dir()):
-            prohlizec.write_viewer(output_dir, inbox_dir)
+    if need_viewer:
+        prohlizec.write_viewer(output_dir, inbox_dir)
+    if pending_md_stems:
+        _save_pending_marker(
+            output_dir,
+            updated_full_entities=False,
+            pending_md=pending_md_stems,
+        )
+    elif need_index or need_corpus or need_viewer or not has_pending:
+        (output_dir / PENDING_MARKER).unlink(missing_ok=True)
+    if pages:
         print("\n" + naklady.summary(pages))
 
     return failures, pages
